@@ -18,7 +18,8 @@ function SheetBlock({ rows }: { rows: number }) {
 export default function Loading() {
   return (
     <RecordScope>
-      <div aria-busy="true" aria-label="Loading the desk" className="motion-safe:animate-pulse">
+      <div role="status" aria-busy="true" className="motion-safe:animate-pulse">
+        <span className="sr-only">Loading the desk</span>
         <div className="mb-6 h-7 w-24 rounded-sm bg-sheet-line" />
         <div className="grid gap-4 xl:grid-cols-2">
           <SheetBlock rows={6} />
