@@ -16,7 +16,7 @@ check the result against the rules below before shipping.
   Record fonts (`src/lib/recordFonts.ts`) and radii are scoped to the `.record` wrapper. Operator screens build from
   `src/components/record/` (`RecordScope`, `Sheet`, `SheetHeading`, `RecordButton`/`RecordLinkButton`, `RecordField` +
   `recordInputClass`, `RecordTable`/`RecordCell`, `Chip`, `Callout`, `Cite`/`CiteNotes`, `Figure`, `Lifeline`,
-  `ExhibitStrip`); the bilingual link-page pieces stay in `src/app/link/[token]/parts.tsx`.
+  `ExhibitStrip`, `EvidenceRegister`, `FolderTabs`); the bilingual link-page pieces stay in `src/app/link/[token]/parts.tsx`.
   - `seal` marks issue stamps and citation marks only. `onfile` = recorded / on file, `pending` = started, not
     finished, `gap` = missing / error.
   - **Gates** (notice deadlines) get one colour each: open = `gate-open`, which nothing else uses; met = `onfile`;
@@ -24,8 +24,8 @@ check the result against the rules below before shipping.
     `exhibits.ts`) fed by the renewal workspace — no query of their own, no schema.
 - **Screen order** — each step is its own PR; a screen moves whole, with its baselines, never piecemeal:
   1. Secure-link pages (`src/app/link`): done, bilingual.
-  2. Tenancy and renewal pages: Horizon's tenancy lifeline on top, Record's exhibit bundle below. The renewal case
-     (`/renewals/[tenancyId]`) has moved; the tenancy view on the property page is next.
+  2. Tenancy and renewal pages: Horizon's tenancy lifeline on top, Record's exhibit bundle below. Done: the renewal
+     case (`/renewals/[tenancyId]`) and the property file with its tenancy view (`/properties/[id]`) have moved.
   3. Home: Custody's Desk replaces the dashboard — what's mine, and who am I chasing.
   4. Evidence: Record's numbered register, each entry pointing to the exhibit it proves.
 - **Both registers**: Public Sans for text, IBM Plex Mono for money and dates (`.figure`) — money and dates are

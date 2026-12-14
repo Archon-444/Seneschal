@@ -13,6 +13,7 @@ import {
   Cite,
   CiteNotes,
   Figure,
+  FolderTabs,
   RecordButton,
   RecordCell,
   RecordField,
@@ -24,6 +25,7 @@ import {
   SheetHeading,
   SheetNote,
 } from "@/components/record/kit";
+import { EvidenceRegister } from "@/components/record/EvidenceRegister";
 import { Lifeline } from "@/components/record/Lifeline";
 import { ExhibitStrip } from "@/components/record/ExhibitStrip";
 import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
@@ -147,26 +149,11 @@ export default async function RenewalWorkspacePage({
       </div>
 
       <div className="mt-6">
-        <nav aria-label="Renewal workspace views" className="flex flex-wrap gap-0.5">
-          {VIEWS.map((candidate) => {
-            const active = candidate.value === view;
-            return (
-              <Link
-                key={candidate.value}
-                href={`/renewals/${tenancyId}?view=${candidate.value}`}
-                aria-current={active ? "page" : undefined}
-                className={`relative flex h-10 items-center rounded-t-lg px-4 text-[14px] ${
-                  active
-                    ? "z-10 -mb-px border border-b-white border-sheet-line bg-white font-semibold text-ink"
-                    : "text-ink-soft hover:bg-white/60 hover:text-ink"
-                }`}
-              >
-                {candidate.label}
-              </Link>
-            );
-          })}
-        </nav>
-        <div className="rounded-b-lg rounded-tr-lg border border-sheet-line bg-white px-5 py-6 sm:px-7">
+        <FolderTabs
+          label="Renewal workspace views"
+          current={view}
+          tabs={VIEWS.map((candidate) => ({ ...candidate, href: `/renewals/${tenancyId}?view=${candidate.value}` }))}
+        >
           {view === "case" && <CaseView risk={risk} tasks={tasks} tenancyId={tenancyId} canWrite={capabilities.canWrite} canDecide={capabilities.canDecide} />}
           {view === "terms" && (
             <TermsView risk={risk} tenancyId={tenancyId} canWrite={capabilities.canWrite} canDecide={capabilities.canDecide} />
@@ -181,7 +168,7 @@ export default async function RenewalWorkspacePage({
             />
           )}
           {view === "details" && <DetailsView risk={risk} successor={successor} />}
-        </div>
+        </FolderTabs>
       </div>
 
       <RecordFootnote>
@@ -766,55 +753,7 @@ function EvidenceView({
         ) : events.length === 0 ? (
           <Callout title="No case evidence yet">Receipts appear as trusted renewal actions are recorded.</Callout>
         ) : (
-          <ol>
-            <li aria-hidden className="grid grid-cols-[3rem_9.5rem_minmax(0,1fr)] gap-x-4 pb-2 text-[12px] text-ink-muted">
-              <span>No.</span>
-              <span>Dubai time</span>
-              <span>Entry</span>
-            </li>
-            {events.map((event, index) => (
-              <li
-                key={event.id}
-                id={`event-${event.id}`}
-                className="grid scroll-mt-24 grid-cols-[3rem_9.5rem_minmax(0,1fr)] gap-x-4 border-t border-rule py-3 text-[13.5px]"
-              >
-                <span className="figure text-ink-muted">{String(index + 1).padStart(3, "0")}</span>
-                <time dateTime={event.occurredAt.toISOString()} className="figure text-ink-soft">
-                  {formatDubaiDateTime(event.occurredAt)}
-                </time>
-                <div className="min-w-0">
-                  <h3 className="font-semibold text-ink">{event.title}</h3>
-                  <p className="mt-0.5 text-ink-soft">{event.summary}</p>
-                  <p className="mt-1 text-[12px] text-ink-muted">
-                    {event.actorLabel}
-                    {event.onBehalfOfLabel && <> for {event.onBehalfOfLabel}</>}
-                    {" · "}
-                    {event.scopeHref ? (
-                      <Link href={event.scopeHref} className="text-ink-soft underline-offset-2 hover:underline">
-                        {event.scopeLabel}
-                      </Link>
-                    ) : (
-                      event.scopeLabel
-                    )}
-                  </p>
-                  {event.provenance.length > 0 && (
-                    <ul className="mt-1 space-y-0.5 text-[12px] text-ink-muted">
-                      {event.provenance.map((item) => (
-                        <li key={item} className="break-words">
-                          {item}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {event.correctionState.map((state) => (
-                    <p key={state.kind} className="mt-1 text-[12px] font-medium text-seal">
-                      {state.label}
-                    </p>
-                  ))}
-                </div>
-              </li>
-            ))}
-          </ol>
+          <EvidenceRegister events={events} />
         )}
       </section>
     </div>

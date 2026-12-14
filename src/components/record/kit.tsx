@@ -64,12 +64,15 @@ export function SheetNote({ children, className = "" }: { children: ReactNode; c
   return <p className={`text-[13px] leading-relaxed text-ink-soft ${className}`}>{children}</p>;
 }
 
-type Variant = "primary" | "secondary" | "quiet";
+export type RecordButtonVariant = "primary" | "secondary" | "quiet" | "danger";
+type Variant = RecordButtonVariant;
 
 const BUTTON: Record<Variant, string> = {
   primary: "border border-ink bg-ink font-semibold text-white hover:bg-ink-soft",
   secondary: "border border-sheet-line bg-white font-medium text-ink hover:bg-desk",
   quiet: "border border-transparent font-medium text-ink underline-offset-2 hover:underline",
+  // A permanent register entry that records something went wrong (a bounce).
+  danger: "border border-gap bg-gap font-semibold text-white hover:bg-gap/90",
 };
 
 export function recordButtonClass(variant: Variant = "primary", className = ""): string {
@@ -242,4 +245,43 @@ export function CiteNotes({ notes }: { notes: { n: number; text: ReactNode }[] }
 /** Scope and legal notes at the foot of a screen. */
 export function RecordFootnote({ children }: { children: ReactNode }) {
   return <p className="mt-8 max-w-3xl border-t border-sheet-line pt-3 text-[12.5px] leading-relaxed text-ink-muted">{children}</p>;
+}
+
+/** Folder tabs over one white panel: the views of one file. Each tab is a link
+ *  (the view lives in the URL), so the server renders only the open view. */
+export function FolderTabs({
+  label,
+  tabs,
+  current,
+  children,
+}: {
+  label: string;
+  tabs: { value: string; label: string; href: string }[];
+  current: string;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <nav aria-label={label} className="flex flex-wrap gap-0.5">
+        {tabs.map((tab) => {
+          const active = tab.value === current;
+          return (
+            <Link
+              key={tab.value}
+              href={tab.href}
+              aria-current={active ? "page" : undefined}
+              className={`relative flex h-10 items-center rounded-t-lg px-3 text-[14px] sm:px-4 ${
+                active
+                  ? "z-10 -mb-px border border-b-white border-sheet-line bg-white font-semibold text-ink"
+                  : "text-ink-soft hover:bg-white/60 hover:text-ink"
+              }`}
+            >
+              {tab.label}
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="rounded-b-lg rounded-tr-lg border border-sheet-line bg-white px-5 py-6 sm:px-7">{children}</div>
+    </div>
+  );
 }

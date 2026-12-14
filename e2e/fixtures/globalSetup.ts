@@ -227,6 +227,21 @@ export async function resetAndSeedE2E(baseURL: string) {
   const pending = await createRenewalTenancy(
     workspace.id, client.id, tenantContact.id, landlordContact.id, "Pending Evidence", 110,
   );
+  // A quarterly cheque schedule, three cleared and one ahead: the property
+  // file's payments view and the lifeline's cheque marks read a real register.
+  await prisma.paymentItem.createMany({
+    data: [-255, -164, -73, 18].map((offset, index) => ({
+      workspaceId: workspace.id,
+      tenancyId: pending.id,
+      seq: index + 1,
+      dueDate: day(offset),
+      amount: new Prisma.Decimal(20_000),
+      instrument: "CHEQUE" as const,
+      chequeNo: `E2E-PE-${index + 1}`,
+      bank: "Emirates NBD",
+      status: offset < 0 ? ("CLEARED" as const) : ("SCHEDULED" as const),
+    })),
+  });
   const awaiting = await createRenewalTenancy(
     workspace.id, client.id, tenantContact.id, landlordContact.id, "Awaiting Tenant", 115,
   );
@@ -377,6 +392,7 @@ export async function resetAndSeedE2E(baseURL: string) {
     sourceMissingTenancyId: sourceMissing.id,
     provisionalTenancyId: provisional.id,
     pendingEvidenceTenancyId: pending.id,
+    pendingEvidencePropertyId: pending.propertyId,
     awaitingTenantTenancyId: awaiting.id,
     readyToCompleteTenancyId: ready.id,
     completedTenancyId: completed.id,

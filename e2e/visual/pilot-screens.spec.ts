@@ -84,6 +84,18 @@ test.describe("operator visual contract", () => {
       await snapshot(page, `${name}.png`, { fullPage: true });
     });
   }
+
+  for (const [name, tab, marker] of [
+    ["property-tenancy", "tenancy", "Open deadlines"],
+    ["property-payments", "payments", "Payment schedule"],
+  ] as const) {
+    test(`${name} visual`, async ({ page }) => {
+      const manifest = await readManifest();
+      await page.goto(`/properties/${manifest.pendingEvidencePropertyId}?tab=${tab}`);
+      await settled(page, marker);
+      await snapshot(page, `${name}.png`, { fullPage: true });
+    });
+  }
 });
 
 test("read-only proof layout visual", async ({ browser, baseURL }) => {

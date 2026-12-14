@@ -1,24 +1,58 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import type { TenancyStatus } from "@prisma/client";
 import { requireCtx } from "@/server/auth/request";
 import { hasCapability } from "@/server/authz";
 import { getProperty } from "@/server/services/properties";
-import { getRenewalRisk } from "@/server/services/renewals";
+import { getRenewalWorkspace } from "@/server/services/renewalWorkspace";
 import { listDocuments } from "@/server/services/documents";
 import { getEvidenceTimeline } from "@/server/services/evidenceReadModel";
-import { daysBetween, todayInDubai } from "@/server/calculators/dates";
-import { Badge, BackLink, Card, DubaiDate, EmptyState, Field, inputClass, LinkButton, Money, PageHeader, Table, Td } from "@/components/ui";
-import { SubmitButton } from "@/components/SubmitButton";
+import { daysBetween, formatDubaiDate, todayInDubai } from "@/server/calculators/dates";
 import {
-  createMoveInAction,
-  acknowledgeMoveInOperatorAction,
-  addMoveInPhotoAction,
-} from "../../actions";
+  Callout,
+  Chip,
+  type ChipTone,
+  Figure,
+  FolderTabs,
+  RecordCell,
+  RecordField,
+  RecordFootnote,
+  recordInputClass,
+  RecordLinkButton,
+  RecordScope,
+  RecordTable,
+  SheetHeading,
+  SheetNote,
+} from "@/components/record/kit";
+import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
+import { Lifeline } from "@/components/record/Lifeline";
+import { EvidenceRegister } from "@/components/record/EvidenceRegister";
+import { createMoveInAction, acknowledgeMoveInOperatorAction, addMoveInPhotoAction } from "../../actions";
 import { PaymentRow } from "./PaymentRow";
-import { UploadForm } from "./UploadForm";
-import { EvidenceEventCard } from "@/components/evidence/EvidenceEventCard";
+import { RecordUploadForm } from "./RecordUploadForm";
 
-const TABS = ["tenancy", "payments", "documents", "evidence"] as const;
+const TABS = [
+  { value: "tenancy", label: "Tenancy" },
+  { value: "payments", label: "Payments" },
+  { value: "documents", label: "Documents" },
+  { value: "evidence", label: "Evidence" },
+] as const;
+type Tab = (typeof TABS)[number]["value"];
+
+const TENANCY_TONE: Record<TenancyStatus, ChipTone> = {
+  ACTIVE: "onfile",
+  RENEWED: "onfile",
+  RENEWAL_DUE: "pending",
+  NOTICE_SERVED: "pending",
+  NEGOTIATING: "pending",
+  ENDING: "neutral",
+  DISPUTED: "gap",
+  ARCHIVED: "neutral",
+};
+
+function words(value: string): string {
+  return value.toLowerCase().replace(/_/g, " ");
+}
 
 export default async function PropertyDetailPage({
   params,
@@ -28,7 +62,8 @@ export default async function PropertyDetailPage({
   searchParams: Promise<{ tab?: string }>;
 }) {
   const { id } = await params;
-  const { tab = "tenancy" } = await searchParams;
+  const query = await searchParams;
+  const tab: Tab = TABS.some((candidate) => candidate.value === query.tab) ? (query.tab as Tab) : "tenancy";
   const ctx = await requireCtx();
   const canWriteTenancies = hasCapability(ctx, "tenancies.write");
   const canReadMoveIn = hasCapability(ctx, "movein.read");
@@ -37,6 +72,7 @@ export default async function PropertyDetailPage({
   const canWritePayments = hasCapability(ctx, "payments.write");
   const canWriteDocuments = hasCapability(ctx, "documents.write");
   const canReadEvidence = hasCapability(ctx, "evidence.read");
+  const canExportEvidence = hasCapability(ctx, "evidence.export");
 
   let property;
   try {
@@ -56,287 +92,415 @@ export default async function PropertyDetailPage({
   const tenancyFull = tenancy
     ? await import("@/server/services/tenancies").then((m) => m.getTenancy(ctx, tenancy.id))
     : null;
-  // Landlord, tenant and the renewal risk report only depend on tenancyFull and
-  // are independent of each other — resolve them together, not in series.
+  // Landlord, tenant and the renewal workspace (risk, lifeline) only depend on
+  // tenancyFull and are independent of each other: resolve them together.
   const { getContact } = await import("@/server/services/contacts");
-  const [landlord, tenant, renewalRisk] = await Promise.all([
+  const [landlord, tenant, workspace] = await Promise.all([
     tenancyFull?.landlordContactId
       ? getContact(ctx, tenancyFull.landlordContactId).catch(() => null)
       : Promise.resolve(null),
     tenancyFull?.tenantContactId
       ? getContact(ctx, tenancyFull.tenantContactId).catch(() => null)
       : Promise.resolve(null),
-    tenancyFull ? getRenewalRisk(ctx, tenancyFull.id).catch(() => null) : Promise.resolve(null),
+    // A role without renewals.read sees the file without the lifeline.
+    tenancyFull ? getRenewalWorkspace(ctx, tenancyFull.id).catch(() => null) : Promise.resolve(null),
   ]);
+  const renewalRisk = workspace?.risk ?? null;
 
   const { listMyMoveIns } = await import("@/server/services/moveIn");
   const moveIns = tenancyFull && canReadMoveIn ? await listMyMoveIns(ctx) : [];
   const moveIn = tenancyFull ? moveIns.find((m) => m.tenancyId === tenancyFull.id) ?? null : null;
 
-  const title = `${property!.community}${property!.building ? ` · ${property!.building}` : ""}${property!.unitNo ? ` · ${property!.unitNo}` : ""}`;
+  const p = property!;
+  const title = [p.community, p.building, p.unitNo].filter(Boolean).join(" · ");
+  const kind = `${p.propertyType ?? "property"}${p.bedrooms != null ? ` · ${p.bedrooms || "studio"}${p.bedrooms ? " BR" : ""}` : ""}`;
   const daysToEnd = tenancyFull ? daysBetween(todayInDubai(), tenancyFull.endDate) : null;
   const approachingRenewal = daysToEnd != null && daysToEnd >= 0 && daysToEnd <= 120;
   const pos = renewalRisk?.position ?? null;
   const rentVsMarketPct = pos ? Math.round((1 - pos.currentRent / pos.marketRentAvg) * 100) : 0;
+  const assetFacts = [
+    p.usage ? { label: "Usage", value: p.usage } : null,
+    p.plotNo ? { label: "Plot", value: p.plotNo } : null,
+    p.makaniNo ? { label: "Makani", value: p.makaniNo } : null,
+    p.dewaPremiseNo ? { label: "DEWA premises", value: p.dewaPremiseNo } : null,
+    p.sizeSqm != null ? { label: "Area", value: `${Number(p.sizeSqm)} s.m` } : null,
+  ].filter((fact): fact is { label: string; value: string } => fact !== null);
 
   return (
-    <>
-      <BackLink href="/properties" label="All properties" />
-      <PageHeader
-        title={title}
-        subtitle={`${property!.propertyType ?? "property"}${property!.bedrooms != null ? ` · ${property!.bedrooms || "Studio"} BR` : ""}`}
-        actions={
-          !tenancy && canWriteTenancies ? (
-            <LinkButton href={`/tenancies/new?propertyId=${id}`} variant="primary">Add tenancy</LinkButton>
-          ) : tenancyFull && hasCapability(ctx, "evidence.export") ? (
-            <LinkButton href={`/api/v1/tenancies/${tenancyFull.id}/evidence-pack.pdf`}>
-              Download evidence pack
-            </LinkButton>
-          ) : undefined
-        }
-      />
+    <RecordScope>
+      <nav aria-label="Breadcrumb" className="mb-2 text-[13px] text-ink-muted">
+        <Link href="/properties" className="text-ink-soft hover:text-ink hover:underline">
+          Properties
+        </Link>{" "}
+        / {title}
+      </nav>
 
-      {approachingRenewal && (
-        <Link
-          href={`/renewals/${tenancyFull!.id}`}
-          className="mb-6 inline-flex items-center gap-1 rounded border border-line bg-ivory-100 px-3 py-1.5 text-sm font-medium text-amber-700 hover:bg-amber-100"
-        >
-          Approaching renewal · {daysToEnd} days to expiry — view risk report →
-        </Link>
+      <header className="mb-5 flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+        <div className="min-w-0">
+          <h1 className="font-slab text-[30px] font-semibold leading-tight tracking-[-0.01em]">{title}</h1>
+          <p className="mt-1.5 text-[13.5px] text-ink-soft">
+            {kind}
+            {tenancyFull ? (
+              <>
+                {" · "}contract <span className="figure">{formatDubaiDate(tenancyFull.startDate)}</span> –{" "}
+                <span className="figure">{formatDubaiDate(tenancyFull.endDate)}</span>
+                {" · "}
+                <Chip tone={TENANCY_TONE[tenancyFull.status]}>{words(tenancyFull.status)}</Chip>
+              </>
+            ) : (
+              <>
+                {" · "}
+                <Chip>no active tenancy</Chip>
+              </>
+            )}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+          {approachingRenewal && workspace && (
+            <div className="sm:text-right">
+              <p className="text-[15px] font-semibold">Renewal approaching</p>
+              <p className="text-[12.5px] text-ink-soft">
+                <span className="figure">{daysToEnd}</span> days to expiry
+              </p>
+            </div>
+          )}
+          <div className="flex gap-2">
+            {!tenancy && canWriteTenancies && (
+              <RecordLinkButton variant="primary" href={`/tenancies/new?propertyId=${id}`}>
+                Add tenancy
+              </RecordLinkButton>
+            )}
+            {tenancyFull && canExportEvidence && (
+              <RecordLinkButton href={`/api/v1/tenancies/${tenancyFull.id}/evidence-pack.pdf`}>Download evidence pack</RecordLinkButton>
+            )}
+            {tenancyFull && workspace && (
+              <RecordLinkButton variant={approachingRenewal ? "primary" : "secondary"} href={`/renewals/${tenancyFull.id}`}>
+                Open renewal case
+              </RecordLinkButton>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {workspace && (
+        <div className="mb-6">
+          <Lifeline line={workspace.lifeline} />
+        </div>
       )}
 
-      {tenancyFull && canReadMoveIn && (
-        <Card className="mb-6 max-w-3xl">
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-[15px] font-semibold text-navy-900">Move-in handover</h2>
-            {moveIn ? <Badge value={moveIn.status} /> : null}
-          </div>
-          {!moveIn && canWriteMoveIn ? (
-            <form action={createMoveInAction} className="space-y-2">
-              <input type="hidden" name="tenancyId" value={tenancyFull.id} />
-              <input type="hidden" name="propertyId" value={id} />
-              <Field label="Condition notes">
-                <input name="notes" className={inputClass} placeholder="e.g. two scratches on the kitchen counter" />
-              </Field>
-              <SubmitButton variant="secondary" pendingLabel="Recording…">Record move-in</SubmitButton>
-            </form>
-          ) : moveIn ? (
-            <div className="space-y-3 text-sm">
-              <div className="text-xs text-muted">
-                Landlord:{" "}
-                {moveIn.landlordAckAt ? <>acknowledged <DubaiDate value={moveIn.landlordAckAt} /></> : "pending"} ·{" "}
-                Tenant:{" "}
-                {moveIn.tenantAckAt ? <>acknowledged <DubaiDate value={moveIn.tenantAckAt} /></> : "pending"}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {canAcknowledgeMoveIn && !moveIn.landlordAckAt && (
-                  <AckButton id={moveIn.id} propertyId={id} party="LANDLORD" label="Acknowledge as landlord" />
-                )}
-                {canAcknowledgeMoveIn && !moveIn.tenantAckAt && (
-                  <AckButton id={moveIn.id} propertyId={id} party="TENANT" label="Acknowledge as tenant" />
-                )}
-              </div>
-              {canWriteMoveIn && <form action={addMoveInPhotoAction} className="flex items-end gap-2">
-                <input type="hidden" name="id" value={moveIn.id} />
-                <input type="hidden" name="propertyId" value={id} />
-                <input name="file" type="file" required className={inputClass + " max-w-xs"} />
-                <SubmitButton variant="secondary" pendingLabel="Uploading…">Add photo</SubmitButton>
-              </form>}
-              {!canWriteMoveIn && !canAcknowledgeMoveIn && (
-                <p className="text-xs text-muted">
-                  Move-in changes and acknowledgements are completed by an authorized operator or party.
-                </p>
+      <FolderTabs
+        label="Property file views"
+        current={tab}
+        tabs={TABS.map((candidate) => ({ ...candidate, href: `/properties/${id}?tab=${candidate.value}` }))}
+      >
+        {tab === "tenancy" && (
+          <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
+            <div className="min-w-0 space-y-8">
+              {tenancyFull ? (
+                <>
+                  <section>
+                    <SheetHeading>Tenancy</SheetHeading>
+                    <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3">
+                      <Fact label="Status">
+                        <Chip tone={TENANCY_TONE[tenancyFull.status]}>{words(tenancyFull.status)}</Chip>
+                      </Fact>
+                      <Fact label="Term">
+                        <span className="figure whitespace-nowrap">{formatDubaiDate(tenancyFull.startDate)}</span> –{" "}
+                        <span className="figure whitespace-nowrap">{formatDubaiDate(tenancyFull.endDate)}</span>
+                      </Fact>
+                      <Fact label="Annual rent">
+                        <Figure amount={Number(tenancyFull.annualRent)} />
+                      </Fact>
+                      <Fact label="Deposit">
+                        {tenancyFull.depositAmount ? <Figure amount={Number(tenancyFull.depositAmount)} /> : "—"}
+                      </Fact>
+                      <Fact label="Ejari">
+                        {tenancyFull.ejariNo ? <span className="figure">{tenancyFull.ejariNo}</span> : <span className="text-gap">missing</span>}
+                      </Fact>
+                      <Fact label="Notice period">
+                        <span className="figure">{tenancyFull.noticePeriodDays} days</span>
+                        {tenancyFull.noticePeriodDays !== 90 && <span className="ml-1 text-[12.5px] text-pending">contract override</span>}
+                      </Fact>
+                      <Fact label="Landlord">
+                        {landlord ? (
+                          <Link href={`/contacts/${landlord.id}`} className="underline-offset-2 hover:underline">
+                            {landlord.name}
+                          </Link>
+                        ) : (
+                          "—"
+                        )}
+                      </Fact>
+                      <Fact label="Tenant">
+                        {tenant ? (
+                          <Link href={`/contacts/${tenant.id}`} className="underline-offset-2 hover:underline">
+                            {tenant.name}
+                          </Link>
+                        ) : (
+                          "—"
+                        )}
+                      </Fact>
+                    </dl>
+                  </section>
+
+                  <section>
+                    <SheetHeading meta={`${tenancyFull.deadlines.length} open`}>Open deadlines</SheetHeading>
+                    {tenancyFull.deadlines.length === 0 ? (
+                      <SheetNote>No open deadlines on this tenancy.</SheetNote>
+                    ) : (
+                      <RecordTable headers={["Due", "Kind", "Rule"]}>
+                        {tenancyFull.deadlines.map((deadline) => (
+                          <tr key={deadline.id}>
+                            <RecordCell className="whitespace-nowrap">
+                              <time dateTime={deadline.dueAt.toISOString().slice(0, 10)} className="figure">
+                                {formatDubaiDate(deadline.dueAt)}
+                              </time>
+                            </RecordCell>
+                            <RecordCell>{words(deadline.kind)}</RecordCell>
+                            <RecordCell className="figure text-[12px] text-ink-muted">
+                              {(deadline.computedFrom as { rule?: string } | null)?.rule ?? "—"}
+                            </RecordCell>
+                          </tr>
+                        ))}
+                      </RecordTable>
+                    )}
+                  </section>
+                </>
+              ) : (
+                <Callout title="No active tenancy">Add one to generate the deadline calendar.</Callout>
               )}
             </div>
-          ) : (
-            <p className="text-sm text-muted">
-              No move-in record has been created. An authorized operator can record the handover.
-            </p>
-          )}
-        </Card>
-      )}
 
-      {(property!.usage || property!.makaniNo || property!.dewaPremiseNo || property!.plotNo || property!.sizeSqm) && (
-        <div className="mb-6 flex flex-wrap gap-x-8 gap-y-2 rounded border border-line bg-ivory-100 px-4 py-3 text-sm">
-          {property!.usage && <AssetFact label="Usage" value={property!.usage} />}
-          {property!.plotNo && <AssetFact label="Plot" value={property!.plotNo} />}
-          {property!.makaniNo && <AssetFact label="Makani" value={property!.makaniNo} />}
-          {property!.dewaPremiseNo && <AssetFact label="DEWA premises" value={property!.dewaPremiseNo} />}
-          {property!.sizeSqm != null && <AssetFact label="Area" value={`${Number(property!.sizeSqm)} s.m`} />}
-        </div>
-      )}
+            <div className="min-w-0 space-y-8">
+              {pos && renewalRisk?.latestIndex && tenancyFull && (
+                <section>
+                  <SheetHeading level={3}>Market position</SheetHeading>
+                  <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
+                    <Fact label="Rent vs market">
+                      <span className="figure">
+                        {Math.abs(rentVsMarketPct)}% {rentVsMarketPct >= 0 ? "below" : "above"}
+                      </span>
+                    </Fact>
+                    <Fact label="Increase band (Decree 43)">
+                      <span className="figure">{pos.bandPct}%</span>
+                    </Fact>
+                    <Fact label="Index-based ceiling est.">
+                      <Figure amount={pos.ceiling} />
+                    </Fact>
+                    <Fact label="Estimated value at risk">
+                      <Figure amount={pos.valueAtRisk} />
+                      /yr
+                    </Fact>
+                  </dl>
+                  <SheetNote className="mt-3">
+                    Estimated from the captured index{renewalRisk.latestIndex.isBenchmark ? " (community benchmark)" : ""}, source
+                    captured <span className="figure">{formatDubaiDate(todayInDubai(renewalRisk.latestIndex.capturedAt))}</span>.{" "}
+                    <Link href={`/renewals/${tenancyFull.id}?view=details`} className="text-ink underline underline-offset-2">
+                      Full report
+                    </Link>
+                  </SheetNote>
+                </section>
+              )}
 
-      <div className="mb-6 flex gap-1 border-b border-ivory-300">
-        {TABS.map((t) => (
-          <Link
-            key={t}
-            href={`/properties/${id}?tab=${t}`}
-            className={`rounded-t-md px-4 py-2 text-sm capitalize ${
-              tab === t ? "border border-b-0 border-ivory-300 bg-white font-medium text-navy-900" : "text-navy-500 hover:text-navy-900"
-            }`}
-          >
-            {t}
-          </Link>
-        ))}
-      </div>
+              {tenancyFull && canReadMoveIn && (
+                <section>
+                  <SheetHeading level={3} meta={moveIn ? <Chip tone={moveIn.status === "COMPLETED" ? "onfile" : "pending"}>{words(moveIn.status)}</Chip> : undefined}>
+                    Move-in handover
+                  </SheetHeading>
+                  {!moveIn && canWriteMoveIn ? (
+                    <form action={createMoveInAction} className="space-y-3">
+                      <input type="hidden" name="tenancyId" value={tenancyFull.id} />
+                      <input type="hidden" name="propertyId" value={id} />
+                      <RecordField label="Condition notes">
+                        <input name="notes" className={recordInputClass} placeholder="e.g. two scratches on the kitchen counter" />
+                      </RecordField>
+                      <RecordSubmitButton variant="secondary" pendingLabel="Recording…">
+                        Record move-in
+                      </RecordSubmitButton>
+                    </form>
+                  ) : moveIn ? (
+                    <div className="space-y-3 text-[13.5px]">
+                      <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
+                        <Fact label="Landlord">
+                          {moveIn.landlordAckAt ? (
+                            <>
+                              acknowledged <span className="figure">{formatDubaiDate(todayInDubai(moveIn.landlordAckAt))}</span>
+                            </>
+                          ) : (
+                            <span className="text-pending">pending</span>
+                          )}
+                        </Fact>
+                        <Fact label="Tenant">
+                          {moveIn.tenantAckAt ? (
+                            <>
+                              acknowledged <span className="figure">{formatDubaiDate(todayInDubai(moveIn.tenantAckAt))}</span>
+                            </>
+                          ) : (
+                            <span className="text-pending">pending</span>
+                          )}
+                        </Fact>
+                      </dl>
+                      {canAcknowledgeMoveIn && (!moveIn.landlordAckAt || !moveIn.tenantAckAt) && (
+                        <div className="flex flex-wrap gap-2">
+                          {!moveIn.landlordAckAt && <AckButton id={moveIn.id} propertyId={id} party="LANDLORD" label="Acknowledge as landlord" />}
+                          {!moveIn.tenantAckAt && <AckButton id={moveIn.id} propertyId={id} party="TENANT" label="Acknowledge as tenant" />}
+                        </div>
+                      )}
+                      {canWriteMoveIn && (
+                        <form action={addMoveInPhotoAction} className="flex flex-wrap items-end gap-2">
+                          <input type="hidden" name="id" value={moveIn.id} />
+                          <input type="hidden" name="propertyId" value={id} />
+                          <label className="flex flex-col gap-1 text-[13px] text-ink-soft">
+                            <span>Photo</span>
+                            <input name="file" type="file" required className="block max-w-[14rem] text-[13px] text-ink" />
+                          </label>
+                          <RecordSubmitButton variant="secondary" pendingLabel="Uploading…">
+                            Add photo
+                          </RecordSubmitButton>
+                        </form>
+                      )}
+                      {!canWriteMoveIn && !canAcknowledgeMoveIn && (
+                        <SheetNote>Move-in changes and acknowledgements are completed by an authorized operator or party.</SheetNote>
+                      )}
+                    </div>
+                  ) : (
+                    <SheetNote>No move-in record has been created. An authorized operator can record the handover.</SheetNote>
+                  )}
+                </section>
+              )}
 
-      {tab === "tenancy" && (
-        tenancyFull ? (
-          <Card className="max-w-3xl">
-            <div className="grid grid-cols-2 gap-x-8 gap-y-3 text-sm lg:grid-cols-3">
-              <Detail label="Status"><Badge value={tenancyFull.status} /></Detail>
-              <Detail label="Term">
-                <DubaiDate value={tenancyFull.startDate} /> → <DubaiDate value={tenancyFull.endDate} />
-              </Detail>
-              <Detail label="Annual rent"><Money amount={String(tenancyFull.annualRent)} /></Detail>
-              <Detail label="Deposit">{tenancyFull.depositAmount ? <Money amount={String(tenancyFull.depositAmount)} /> : "—"}</Detail>
-              <Detail label="Ejari">
-                {tenancyFull.ejariNo ?? <span className="text-claret-500">missing</span>}
-              </Detail>
-              <Detail label="Notice period">
-                <span className="figure">{tenancyFull.noticePeriodDays} days</span>
-                {tenancyFull.noticePeriodDays !== 90 && (
-                  <span className="ml-1 text-xs text-amber-700">(contract override)</span>
-                )}
-              </Detail>
-              <Detail label="Landlord">
-                {landlord ? (
-                  <Link href={`/contacts/${landlord.id}`} className="hover:underline">{landlord.name}</Link>
-                ) : "—"}
-              </Detail>
-              <Detail label="Tenant">
-                {tenant ? (
-                  <Link href={`/contacts/${tenant.id}`} className="hover:underline">{tenant.name}</Link>
-                ) : "—"}
-              </Detail>
+              {assetFacts.length > 0 && (
+                <section>
+                  <SheetHeading level={3}>Property</SheetHeading>
+                  <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
+                    {assetFacts.map((fact) => (
+                      <Fact key={fact.label} label={fact.label}>
+                        <span className="figure">{fact.value}</span>
+                      </Fact>
+                    ))}
+                  </dl>
+                </section>
+              )}
             </div>
-            {pos && (
-              <div className="mt-6 rounded border border-line bg-ivory-100 p-4">
-                <h3 className="font-semibold mb-2 text-lg text-navy-900">Market position</h3>
-                <div className="grid grid-cols-2 gap-x-8 gap-y-2 text-sm sm:grid-cols-4">
-                  <MarketFact label="Rent vs market" value={`${Math.abs(rentVsMarketPct)}% ${rentVsMarketPct >= 0 ? "below" : "above"}`} />
-                  <MarketFact label="Increase band (Decree 43)" value={`${pos.bandPct}%`} />
-                  <MarketFact label="Index-based ceiling est." value={<Money amount={pos.ceiling} />} />
-                  <MarketFact label="Estimated value at risk" value={<><Money amount={pos.valueAtRisk} />/yr</>} />
-                </div>
-                <p className="mt-3 text-xs text-muted">
-                  Estimated from the captured index{renewalRisk!.latestIndex?.isBenchmark ? " (community benchmark)" : ""} · not
-                  legal advice · source captured <DubaiDate value={renewalRisk!.latestIndex!.capturedAt} />.{" "}
-                  <Link href={`/renewals/${tenancyFull.id}`} className="text-navy-700 underline underline-offset-2">Full report →</Link>
-                </p>
-              </div>
-            )}
-            <h3 className="font-semibold mt-6 mb-2 text-lg text-navy-900">Open deadlines</h3>
-            <Table stack headers={["Due", "Kind", "Rule"]}>
-              {tenancyFull.deadlines.map((d) => (
-                <tr key={d.id}>
-                  <Td label="Due" className="whitespace-nowrap"><DubaiDate value={d.dueAt} /></Td>
-                  <Td label="Kind"><Badge value={d.kind} /></Td>
-                  <Td label="Rule" className="text-xs text-navy-300">
-                    {(d.computedFrom as { rule?: string } | null)?.rule ?? "—"}
-                  </Td>
-                </tr>
-              ))}
-            </Table>
-          </Card>
-        ) : (
-          <EmptyState title="No active tenancy" message="Add one to generate the deadline calendar." />
-        )
-      )}
-
-      {tab === "payments" && (
-        tenancyFull ? (
-          <>
-            <Table stack headers={["#", "Due", "Amount", "Instrument", "Cheque no", "Bank", "Status", "Actions"]}>
-              {tenancyFull.paymentItems.map((item) => (
-                <PaymentRow key={item.id} item={{
-                  id: item.id,
-                  seq: item.seq,
-                  dueDate: item.dueDate,
-                  amount: String(item.amount),
-                  instrument: item.instrument,
-                  chequeNo: item.chequeNo,
-                  bank: item.bank,
-                  status: item.status,
-                }} propertyId={id} canWrite={canWritePayments} />
-              ))}
-            </Table>
-            <p className="mt-3 text-xs text-navy-300">
-              Record-keeping only — Seneschal never holds funds.
-            </p>
-          </>
-        ) : (
-          <EmptyState title="No payment schedule" message="There's no tenancy on this unit yet." />
-        )
-      )}
-
-      {tab === "documents" && (
-        <div className="space-y-6">
-          {canWriteDocuments ? (
-            <UploadForm scopeType={tenancy ? "TENANCY" : "PROPERTY"} scopeId={tenancy?.id ?? id} back={`/properties/${id}?tab=documents`} />
-          ) : (
-            <Card className="text-sm text-muted">
-              Documents can be uploaded by an authorized operator. You can review the files already on record below.
-            </Card>
-          )}
-          {docs.length === 0 ? (
-            <EmptyState title="No documents" message="No documents on file for this property." />
-          ) : (
-            <Table stack headers={["File", "Kind", "Uploaded", "SHA-256"]}>
-              {docs.map((d) => (
-                <tr key={d.id}>
-                  <Td label="File">
-                    <Link href={`/vault/${d.id}`} className="text-navy-900 hover:underline">{d.fileName}</Link>
-                  </Td>
-                  <Td label="Kind"><Badge value={d.kind} /></Td>
-                  <Td label="Uploaded" className="whitespace-nowrap"><DubaiDate value={d.createdAt} /></Td>
-                  <Td label="SHA-256" className="figure text-xs text-navy-300">{d.sha256.slice(0, 16)}…</Td>
-                </tr>
-              ))}
-            </Table>
-          )}
-        </div>
-      )}
-
-      {tab === "evidence" && (
-        !canReadEvidence || !evidence ? (
-          <EmptyState title="Evidence detail is restricted" message="Your role can review the property record, but the evidence ledger requires evidence-read access." />
-        ) : evidence.events.length === 0 ? (
-          <EmptyState title="No evidence yet" message="Actions on this property will appear here." />
-        ) : (
-          <div>
-            <div className="mb-4 flex justify-end"><LinkButton href={`/evidence?property=${id}`}>Open filtered evidence</LinkButton></div>
-            <ol className="space-y-4">{evidence.events.map((event) => <li key={event.id}><EvidenceEventCard event={event} /></li>)}</ol>
           </div>
-        )
+        )}
+
+        {tab === "payments" &&
+          (tenancyFull ? (
+            <section>
+              <SheetHeading
+                meta={`${tenancyFull.paymentItems.filter((item) => item.status === "CLEARED").length} of ${tenancyFull.paymentItems.length} cleared`}
+              >
+                Payment schedule
+              </SheetHeading>
+              {tenancyFull.paymentItems.length === 0 ? (
+                <SheetNote>No instalments recorded for this tenancy.</SheetNote>
+              ) : (
+                <RecordTable headers={["No.", "Due", "Amount", "Instrument", "Cheque no", "Bank", "Status", "Actions"]}>
+                  {tenancyFull.paymentItems.map((item) => (
+                    <PaymentRow
+                      key={item.id}
+                      item={{
+                        id: item.id,
+                        seq: item.seq,
+                        dueDate: item.dueDate,
+                        amount: String(item.amount),
+                        instrument: item.instrument,
+                        chequeNo: item.chequeNo,
+                        bank: item.bank,
+                        status: item.status,
+                      }}
+                      propertyId={id}
+                      canWrite={canWritePayments}
+                    />
+                  ))}
+                </RecordTable>
+              )}
+              <SheetNote className="mt-4">Record-keeping only — Seneschal never holds funds.</SheetNote>
+            </section>
+          ) : (
+            <Callout title="No payment schedule">There&apos;s no tenancy on this unit yet.</Callout>
+          ))}
+
+        {tab === "documents" && (
+          <div className="space-y-8">
+            <section>
+              <SheetHeading>Add a document</SheetHeading>
+              {canWriteDocuments ? (
+                <RecordUploadForm scopeType={tenancy ? "TENANCY" : "PROPERTY"} scopeId={tenancy?.id ?? id} back={`/properties/${id}?tab=documents`} />
+              ) : (
+                <SheetNote>Documents can be uploaded by an authorized operator. You can review the files already on record below.</SheetNote>
+              )}
+            </section>
+            <section>
+              <SheetHeading meta={`${docs.length} on file`}>Documents on file</SheetHeading>
+              {docs.length === 0 ? (
+                <SheetNote>No documents on file for this property.</SheetNote>
+              ) : (
+                <RecordTable headers={["File", "Kind", "Uploaded", "SHA-256"]}>
+                  {docs.map((doc) => (
+                    <tr key={doc.id}>
+                      <RecordCell>
+                        <Link href={`/vault/${doc.id}`} className="text-ink underline-offset-2 hover:underline">
+                          {doc.fileName}
+                        </Link>
+                      </RecordCell>
+                      <RecordCell>{words(doc.kind)}</RecordCell>
+                      <RecordCell className="whitespace-nowrap">
+                        <time dateTime={doc.createdAt.toISOString()} className="figure">
+                          {formatDubaiDate(todayInDubai(doc.createdAt))}
+                        </time>
+                      </RecordCell>
+                      <RecordCell className="figure text-[12px] text-ink-muted">{doc.sha256.slice(0, 16)}…</RecordCell>
+                    </tr>
+                  ))}
+                </RecordTable>
+              )}
+            </section>
+          </div>
+        )}
+
+        {tab === "evidence" &&
+          (!canReadEvidence || !evidence ? (
+            <Callout title="Evidence detail is restricted">
+              Your role can review the property record, but the evidence ledger requires evidence-read access.
+            </Callout>
+          ) : evidence.events.length === 0 ? (
+            <Callout title="No evidence yet">Actions on this property will appear here.</Callout>
+          ) : (
+            <section>
+              <SheetHeading meta={<RecordLinkButton href={`/evidence?property=${id}`}>Open filtered evidence</RecordLinkButton>}>
+                Property evidence
+              </SheetHeading>
+              <SheetNote className="mb-4">
+                Newest first
+                {evidence.total > evidence.events.length && (
+                  <>
+                    ; the latest <span className="figure">{evidence.events.length}</span> of{" "}
+                    <span className="figure">{evidence.total}</span> entries
+                  </>
+                )}
+                . Entries are never edited; a correction is a new entry that points to the one it corrects.
+              </SheetNote>
+              <EvidenceRegister events={evidence.events} order="desc" total={evidence.total} />
+            </section>
+          ))}
+      </FolderTabs>
+
+      {pos && tab === "tenancy" && (
+        <RecordFootnote>
+          Decree No. (43) of 2013 figures are estimates anchored to a recorded source. Seneschal provides software and a
+          record — it is not a broker or legal adviser.
+        </RecordFootnote>
       )}
-    </>
+    </RecordScope>
   );
 }
 
-function Detail({ label, children }: { label: string; children: React.ReactNode }) {
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div>
-      <div className="text-[12px] text-muted">{label}</div>
-      <div className="mt-0.5 text-navy-900">{children}</div>
-    </div>
-  );
-}
-
-function MarketFact({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div>
-      <div className="text-[12px] text-muted">{label}</div>
-      <div className="figure mt-0.5 text-navy-900">{value}</div>
-    </div>
-  );
-}
-
-function AssetFact({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <span className="text-[12px] text-muted">{label}</span>
-      <div className="figure text-navy-900">{value}</div>
+    <div className="min-w-0">
+      <dt className="text-[12px] text-ink-muted">{label}</dt>
+      <dd className="mt-0.5 text-[14px] text-ink">{children}</dd>
     </div>
   );
 }
@@ -347,7 +511,9 @@ function AckButton({ id, propertyId, party, label }: { id: string; propertyId: s
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="propertyId" value={propertyId} />
       <input type="hidden" name="party" value={party} />
-      <SubmitButton variant="secondary" pendingLabel="Saving…">{label}</SubmitButton>
+      <RecordSubmitButton variant="secondary" pendingLabel="Saving…">
+        {label}
+      </RecordSubmitButton>
     </form>
   );
 }
