@@ -10,7 +10,7 @@ Use the **`frontend-design`** skill (`.claude/skills/frontend-design`) when buil
 check the result against the rules below before shipping.
 
 - **Fonts** (`next/font`, self-hosted): one sans, Public Sans, for everything; IBM Plex Mono for money & dates
-  (`.figure`). There is no display serif. Money and dates are **always** mono.
+  (`.figure`). There is no display serif in the operator app. Money and dates are **always** mono.
 - **Palette** (Tailwind `@theme` tokens in `src/app/globals.css`):
   - Surfaces: `ivory-50` (app bg, near-neutral) · `ivory-100` (table heads, hover, inputs) · `white` (panels) · `line` (hairlines)
   - Ink: `navy-900` (primary, sidebar, primary button) · `navy-700` / `navy-500` (secondary) · `muted` (labels, captions)
@@ -23,7 +23,16 @@ check the result against the rules below before shipping.
   in a `Footnote`, not a card.
 - **Reuse the kit** in `src/components/ui.tsx` (`PageHeader`, `Panel`, `StatStrip`/`Stat`, `Segmented`, `Card`,
   `Badge`, `Table`/`Td`, `Money`, `Field`, `inputClass`, `SearchForm`, `Footnote`…) and `formatDubaiDate` /
-  `todayInDubai` from `src/server/calculators/dates.ts`. Don't hand-roll a second money or date formatter.
+  `todayInDubai` from `src/server/calculators/dates.ts` (both date formatters take an `"ar"` locale). Money text goes
+  through `formatAed` in `src/lib/money.ts`. Don't hand-roll a second money or date formatter.
+- **Secure-link pages use the Record look** (design canvas "Seneschal UX Directions"): grey-green desk, white sheets,
+  Zilla Slab titles, Public Sans text, IBM Plex Mono figures, one violet seal colour. The public pages in `src/app/link`
+  use it: tokens `desk`, `sheet-line`, `rule`, `ink`/`ink-soft`/`ink-muted`, `seal`, `onfile`, `gap` in `globals.css`,
+  with its fonts and radii scoped to the `.record` wrapper; shared pieces in `src/app/link/[token]/parts.tsx`. Keep the
+  two registers apart: no Record tokens on operator screens, no operator kit on Record pages. The same canvas plans to
+  move operator screens to the Record look too (Custody's Desk as the home screen, Horizon's tenancy lifeline on
+  tenancy pages); that happens in dedicated PRs, not piecemeal, and until then operator screens follow the rules above.
+- **Link pages are bilingual** (English + Arabic by default; `?lang=en|ar` narrows). Copy lives in `src/lib/linkCopy.ts` as `{en, ar}` pairs; renewal-figure wording goes through `renderTenantOfferPositionNote` (compliance gate). Consent writes record the language shown via `localizedNoticeVersion`, so keep the English notice text verbatim. The Arabic still needs a native speaker's review.
 
 ## Engineering non-negotiables (the parts that actually have to be right)
 
