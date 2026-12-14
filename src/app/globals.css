@@ -1,7 +1,8 @@
 @import "tailwindcss";
 
 @theme {
-  /* Seneschal palette — ERP register: neutral surfaces, navy ink, one accent.
+  /* Operator kit palette — neutral surfaces, navy ink, one accent. Operator
+     screens use it until their own PR moves them to the Record look below.
      Token NAMES are kept stable (ivory/navy/gold/verde/amber/claret) so every
      screen picks up the new values without markup changes. -100 shades are the
      soft tints used for chip/stat backgrounds; -500 the solid; -700 the deep text. */
@@ -42,10 +43,10 @@
   --color-line: #dcdad4;
   --color-muted: #5f687b;      /* secondary text on light surfaces · WCAG AA (≥4.5:1 on ivory-50) */
 
-  /* Record look — grey-green desk, white sheets, one violet seal colour. Used
-     by the public secure-link pages (src/app/link); operator screens stay on
-     the tokens above unless a dedicated PR moves them. Kept separate from the
-     tokens above so nothing else restyles. */
+  /* Record look — grey-green desk, white sheets, one violet seal colour. The
+     product's target look: the public secure-link pages (src/app/link) use it
+     now, and operator screens move to it one dedicated PR at a time. Kept
+     separate from the tokens above so nothing restyles before its PR. */
   --color-desk: #e8ece9;        /* page ground */
   --color-sheet-line: #cfd8d2;  /* sheet and control borders */
   --color-rule: #e3e8e4;        /* hairlines inside a sheet */

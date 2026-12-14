@@ -4,9 +4,10 @@ import { formatDubaiDate, formatDubaiDateTime } from "@/server/calculators/dates
 import { formatAed } from "@/lib/money";
 import { badgeTone, BADGE_LABELS } from "./badgeTones";
 
-// Shared UI primitives — Seneschal design language, ERP register: neutral
-// surfaces, navy ink, one sans family, mono figures, 1px borders, 4px radii,
-// no shadows, dense rows. Restyling here propagates to every screen. Type
+// Shared UI primitives — the operator kit: neutral surfaces, navy ink, one
+// sans family, mono figures, 1px borders, 4px radii, no shadows, dense rows.
+// Operator screens use it until their own PR moves them to the Record look
+// (see CLAUDE.md). Restyling here propagates to every kit screen. Type
 // treatments use the .t-* scale and money/dates always render mono via
 // .figure (see globals.css).
 
