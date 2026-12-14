@@ -99,7 +99,7 @@ export default async function PropertyDetailPage({
       {approachingRenewal && (
         <Link
           href={`/renewals/${tenancyFull!.id}`}
-          className="mb-6 inline-flex items-center gap-1 rounded border border-line bg-ivory-100 px-3 py-1.5 text-sm font-medium text-gold-700 hover:bg-gold-100"
+          className="mb-6 inline-flex items-center gap-1 rounded border border-line bg-ivory-100 px-3 py-1.5 text-sm font-medium text-amber-700 hover:bg-amber-100"
         >
           Approaching renewal · {daysToEnd} days to expiry — view risk report →
         </Link>

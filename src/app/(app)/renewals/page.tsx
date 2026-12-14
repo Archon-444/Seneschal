@@ -180,8 +180,12 @@ export default async function RenewalsPage({
           {rows.map((row) => (
             <tr key={row.tenancyId}>
               <Td label="Unit" className="whitespace-nowrap">
-                <Link href={`/renewals/${row.tenancyId}`} className="font-medium text-navy-900 hover:underline">
-                  {row.unit || "Unit"}
+                <Link
+                  href={`/renewals/${row.tenancyId}`}
+                  title={row.unit || undefined}
+                  className="flex max-w-[13rem] font-medium text-navy-900 hover:underline"
+                >
+                  <UnitLabel unit={row.unit || "Unit"} />
                 </Link>
               </Td>
               <Td label="Owner" className="whitespace-nowrap text-navy-700">{row.ownerName ?? "—"}</Td>
@@ -217,6 +221,20 @@ export default async function RenewalsPage({
         Index-based position is an estimate from a recorded DLD Smart Rental Index figure under Decree No. (43) of
         2013. Seneschal is not a broker or legal adviser. Review official sources before serving a notice or agreeing terms.
       </Footnote>
+    </>
+  );
+}
+
+/** A unit label that fits a dense column: the place truncates, the unit number
+ *  never does ("Dubai Marina · Marina Heigh… · 1204"). The link carries the
+ *  full label as its title. */
+function UnitLabel({ unit }: { unit: string }) {
+  const cut = unit.lastIndexOf(" · ");
+  if (cut < 0) return <span className="truncate">{unit}</span>;
+  return (
+    <>
+      <span className="truncate">{unit.slice(0, cut)}</span>
+      <span className="shrink-0 whitespace-pre">{unit.slice(cut)}</span>
     </>
   );
 }

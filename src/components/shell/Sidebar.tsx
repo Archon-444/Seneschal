@@ -27,15 +27,11 @@ export function Sidebar({
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
 
-  const link = (item: { href: string; label: string; icon: IconKey }, accent = false) => {
+  const link = (item: { href: string; label: string; icon: IconKey }) => {
     const active = isActive(pathname, item.href);
     const Glyph = NAV_ICONS[item.icon];
     const base = `flex items-center rounded px-2.5 text-[13px] transition-colors ${mobile ? "min-h-11 py-2" : "h-[30px]"}`;
-    const tone = active
-      ? "bg-navy-800 font-medium text-white"
-      : accent
-        ? "text-gold-300 hover:bg-navy-800"
-        : "text-navy-100 hover:bg-navy-800 hover:text-white";
+    const tone = active ? "bg-navy-800 font-medium text-white" : "text-navy-100 hover:bg-navy-800 hover:text-white";
     return (
       <Link
         key={item.href}
@@ -57,10 +53,10 @@ export function Sidebar({
   const zoned = nav.some((i) => i.zone);
   const consoleBlock = isStaff && (
     // The platform console is a context-switch OUT of the workspace, not a feature: a divider
-    // above it and gold accent mark it as leaving the workspace plane.
+    // above it and its own "Platform" heading mark it as leaving the workspace plane.
     <div className="mt-auto border-t border-navy-800 px-2 pt-2 pb-1">
       {!collapsed && <div className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-navy-300">Platform</div>}
-      {link({ href: "/admin", label: "Platform console", icon: "staff" }, true)}
+      {link({ href: "/admin", label: "Platform console", icon: "staff" })}
     </div>
   );
 
