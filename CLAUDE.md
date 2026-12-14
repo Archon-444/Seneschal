@@ -3,20 +3,41 @@
 Dubai real-estate portfolio-oversight & tenancy-evidence platform.
 Next.js 15 (App Router, server components) · TypeScript · Prisma 6 · PostgreSQL · Tailwind v4 · deployed on Vercel.
 
-## Design language (stay on-brand — don't ship a generic dashboard)
+## Design language (the Record look — document-grade, not a marketing site, not a generic dashboard)
 
-Calm, trustworthy, document-grade. **Not** a marketplace/SaaS look; no shadcn-gray defaults.
-Use the **`frontend-design`** skill (`.claude/skills/frontend-design`) when building or reshaping UI.
+Seneschal is the file clerk: each tenancy is a file, a renewal is a bundle of exhibits, a gap is an empty slot you
+can see. The whole product is moving to the **Record look** (design canvas "Seneschal UX Directions", decided Dec 2026).
+Use the **`frontend-design`** skill (`.claude/skills/frontend-design`) when building or reshaping UI, and
+check the result against the rules below before shipping.
 
-- **Fonts** (`next/font`, self-hosted): Fraunces = display (`.font-display`), Public Sans = body, IBM Plex Mono = money & dates (`.figure`). Money and dates are **always** mono.
-- **Palette** (Tailwind `@theme` tokens in `src/app/globals.css`):
-  - Surfaces: `ivory-50` (app bg) · `ivory-100` (panels/hover) · `white` (cards) · `line` (#e4decf hairlines)
-  - Ink: `navy-900` (primary) · `navy-500` (secondary) · `muted` (#6b7385)
-  - Accent: `gold-500` (accent) / `gold-700` (text on tint) / `gold-100` (tint)
-  - Semantic: `verde` = good · `amber` = in-progress/warn · `claret` = risk/danger
-- **Direction (Sep 2026)**: the product is moving to the **Record** look: grey-green desk, white sheets, Zilla Slab titles, Public Sans text, IBM Plex Mono figures, one violet seal colour. Custody's Desk becomes the home screen, and Horizon's tenancy lifeline goes on tenancy pages (design canvas "Seneschal UX Directions"). The public secure-link pages (`src/app/link`) use it already: tokens `desk`, `sheet-line`, `rule`, `ink`/`ink-soft`/`ink-muted`, `seal`, `onfile`, `gap` in `globals.css`; shared pieces in `src/app/link/[token]/parts.tsx`. Move operator screens in dedicated PRs, not piecemeal.
+- **The Record look** is the target for every screen: grey-green `desk` ground, white sheets, Zilla Slab titles,
+  Public Sans text, IBM Plex Mono figures, one violet `seal` colour. Tokens `desk`, `sheet-line`, `rule`,
+  `ink`/`ink-soft`/`ink-muted`, `seal`, `onfile`/`gap` (+ `-tint`) live in `globals.css`; the Record fonts and radii
+  are scoped to the `.record` wrapper (fonts loaded in `src/app/link/layout.tsx`); shared pieces are in
+  `src/app/link/[token]/parts.tsx` — lift them into a shared module when an operator screen first needs them.
+  - `seal` marks issue stamps and citation marks only. `onfile` = recorded / on file, `gap` = missing / error.
+  - **Gates** (notice deadlines, renewal steps) get one colour each for open, met and missed, and nothing else uses
+    those three colours. The lifeline PR defines them as tokens.
+- **Screen order** — each step is its own PR; a screen moves whole, with its baselines, never piecemeal:
+  1. Secure-link pages (`src/app/link`): done, bilingual.
+  2. Tenancy and renewal pages: Horizon's tenancy lifeline on top (one component; built from `Deadline` rows with
+     their rule and version, cheque schedules and renewal events — no schema change), Record's exhibit bundle below.
+  3. Home: Custody's Desk replaces the dashboard — what's mine, and who am I chasing.
+  4. Evidence: Record's numbered register, each entry pointing to the exhibit it proves.
+- **Both registers**: Public Sans for text, IBM Plex Mono for money and dates (`.figure`) — money and dates are
+  **always** mono. 1px borders, small radii, **no shadows** except floating layers (menus, dialogs, toasts). No
+  eyebrows, no letter-spaced uppercase labels, no pills. Page subtitles are facts (a count, a date range, a reference),
+  never taglines; legal or scope notes go in a footnote, not a card. Money text goes through `formatAed`
+  (`src/lib/money.ts`); dates through `formatDubaiDate` / `todayInDubai` (`src/server/calculators/dates.ts`; both
+  date formatters take an `"ar"` locale). Don't hand-roll a second money or date formatter.
+- **Operator kit — screens not yet moved.** Until its PR lands, an operator screen stays on the kit in
+  `src/components/ui.tsx` (`PageHeader`, `Panel`, `StatStrip`/`Stat`, `Segmented`, `Card`, `Badge`, `Table`/`Td`,
+  `Money`, `Field`, `inputClass`, `SearchForm`, `Footnote`…) and its palette: surfaces `ivory-50` / `ivory-100` /
+  `white` / `line`; ink `navy-900` / `navy-700` / `navy-500` / `muted`; semantic `verde` = good · `amber` =
+  in-progress/warn · `claret` = risk/danger; `gold` is the brand mark and the keyboard focus ring **only**. Status is a
+  small square chip (`Badge`), filters a `Segmented` control, figures a `StatStrip`, tables 34px single-line rows in
+  a `Panel`. Never mix the registers on one screen: no Record tokens on a kit screen, no kit pieces on a Record screen.
 - **Link pages are bilingual** (English + Arabic by default; `?lang=en|ar` narrows). Copy lives in `src/lib/linkCopy.ts` as `{en, ar}` pairs; renewal-figure wording goes through `renderTenantOfferPositionNote` (compliance gate). Consent writes record the language shown via `localizedNoticeVersion`, so keep the English notice text verbatim. The Arabic still needs a native speaker's review.
-- **Reuse the kit** in `src/components/ui.tsx` (`PageHeader`, `Card`, `KpiCard`, `Badge`, `Table`/`Td`, `Money`, `Field`, `inputClass`, `SearchForm`…) and `formatDubaiDate` / `todayInDubai` from `src/server/calculators/dates.ts` (both date formatters take an `"ar"` locale). Money text goes through `formatAed` in `src/lib/money.ts`. Don't hand-roll a second money or date formatter.
 
 ## Engineering non-negotiables (the parts that actually have to be right)
 

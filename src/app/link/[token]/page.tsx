@@ -58,7 +58,7 @@ export default async function ExternalLinkPage({
     if (!listing) {
       return (
         <DormantShell>
-          <h1 className="font-display text-2xl text-navy-900">This listing is no longer available</h1>
+          <h1 className="text-xl font-semibold text-navy-900">This listing is no longer available</h1>
         </DormantShell>
       );
     }
@@ -69,14 +69,14 @@ export default async function ExternalLinkPage({
     return (
       <DormantShell>
         <div className="flex items-start justify-between gap-3">
-          <h1 className="font-display text-2xl text-navy-900">{listing.headline ?? unit}</h1>
+          <h1 className="text-xl font-semibold text-navy-900">{listing.headline ?? unit}</h1>
           {listing.ownerVerified && (
             <span className="rounded-full bg-verde-100 px-2.5 py-1 text-xs font-medium text-verde-700">Verified landlord</span>
           )}
         </div>
         <p className="mt-1 text-sm text-navy-500">{unit}</p>
 
-        <dl className="mt-5 divide-y divide-ivory-200 rounded-md border border-ivory-300">
+        <dl className="mt-5 divide-y divide-ivory-200 rounded border border-ivory-300">
           {listing.askingRent != null && <Row label="Asking rent" value={`${aed(listing.askingRent)} / year`} />}
           {listing.bedrooms != null && <Row label="Bedrooms" value={String(listing.bedrooms)} />}
           {listing.sizeSqft != null && <Row label="Size" value={`${listing.sizeSqft.toLocaleString("en-AE")} sqft`} />}
@@ -87,12 +87,12 @@ export default async function ExternalLinkPage({
         {listing.description && <p className="mt-4 text-sm leading-relaxed text-navy-700">{listing.description}</p>}
 
         <div className="mt-7 border-t border-ivory-200 pt-5">
-          <h2 className="font-display text-lg text-navy-900">Interested?</h2>
+          <h2 className="text-[15px] font-semibold text-navy-900">Interested?</h2>
           <p className="mb-3 text-sm text-navy-500">Register your interest and the managing office will be in touch.</p>
           <EnquiryForm token={token} />
         </div>
 
-        <div className="mt-8 rounded-md bg-ivory-100 p-4 text-xs leading-relaxed text-navy-500">
+        <div className="mt-8 rounded bg-ivory-100 p-4 text-xs leading-relaxed text-navy-500">
           <p className="font-medium text-navy-700">About this page</p>
           <p className="mt-1">
             Seneschal is a technology platform, not a broker or legal adviser. This listing is shared by the
@@ -108,17 +108,17 @@ export default async function ExternalLinkPage({
     if (!p) {
       return (
         <DormantShell>
-          <h1 className="font-display text-2xl text-navy-900">This passport is no longer available</h1>
+          <h1 className="text-xl font-semibold text-navy-900">This passport is no longer available</h1>
         </DormantShell>
       );
     }
     const docLabel = (k: string) => k.replace(/_/g, " ").toLowerCase();
     return (
       <DormantShell>
-        <h1 className="font-display text-2xl text-navy-900">{p.tenantName}</h1>
+        <h1 className="text-xl font-semibold text-navy-900">{p.tenantName}</h1>
         <p className="mt-1 text-sm text-navy-500">Rental passport · shared with consent</p>
 
-        <dl className="mt-5 divide-y divide-ivory-200 rounded-md border border-ivory-300">
+        <dl className="mt-5 divide-y divide-ivory-200 rounded border border-ivory-300">
           {p.employer && <Row label="Employer" value={p.employer} />}
           {p.jobTitle && <Row label="Role" value={p.jobTitle} />}
           {p.monthlyIncome != null && <Row label="Monthly income" value={formatAed(p.monthlyIncome)} />}
@@ -130,7 +130,7 @@ export default async function ExternalLinkPage({
 
         {p.documentKinds.length > 0 && (
           <div className="mt-5">
-            <div className="text-xs font-medium uppercase tracking-wide text-navy-500">Documents provided</div>
+            <div className="text-[12px] font-medium text-navy-700">Documents provided</div>
             <ul className="mt-1 text-sm text-navy-700">
               {p.documentKinds.map((k) => (
                 <li key={k}>✓ {docLabel(k)}</li>
@@ -139,7 +139,7 @@ export default async function ExternalLinkPage({
           </div>
         )}
 
-        <div className="mt-8 rounded-md bg-ivory-100 p-4 text-xs leading-relaxed text-navy-500">
+        <div className="mt-8 rounded bg-ivory-100 p-4 text-xs leading-relaxed text-navy-500">
           <p className="font-medium text-navy-700">About this page</p>
           <p className="mt-1">
             Seneschal is a technology platform, not a broker or legal adviser. This passport was shared by the
@@ -421,7 +421,7 @@ function Footer({ lang }: { lang: LinkLang }) {
 function DormantShell({ children }: { children: React.ReactNode }) {
   return (
     <main className="min-h-screen px-4 py-10">
-      <div className="mx-auto max-w-lg rounded-lg border border-ivory-300 bg-white p-6 shadow-sm">{children}</div>
+      <div className="mx-auto max-w-lg rounded border border-ivory-300 bg-white p-6">{children}</div>
     </main>
   );
 }
