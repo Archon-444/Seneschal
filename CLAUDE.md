@@ -26,7 +26,9 @@ check the result against the rules below before shipping.
   1. Secure-link pages (`src/app/link`): done, bilingual.
   2. Tenancy and renewal pages: Horizon's tenancy lifeline on top, Record's exhibit bundle below. Done: the renewal
      case (`/renewals/[tenancyId]`) and the property file with its tenancy view (`/properties/[id]`) have moved.
-  3. Home: Custody's Desk replaces the dashboard — what's mine, and who am I chasing.
+  3. Home: Custody's Desk replaces the dashboard — what's mine, and who am I chasing. Done: `/dashboard` is the
+     Desk, built by `buildDesk` (`src/server/services/desk.ts`, pure, over the existing scoped services). The shell
+     move is its own follow-up PR.
   4. Evidence: Record's numbered register, each entry pointing to the exhibit it proves.
 - **Both registers**: Public Sans for text, IBM Plex Mono for money and dates (`.figure`) — money and dates are
   **always** mono. 1px borders, small radii, **no shadows** except floating layers (menus, dialogs, toasts). No
@@ -34,7 +36,7 @@ check the result against the rules below before shipping.
   never taglines; legal or scope notes go in a footnote, not a card. Money text goes through `formatAed`
   (`src/lib/money.ts`); dates through `formatDubaiDate` / `todayInDubai` (`src/server/calculators/dates.ts`; both
   date formatters take an `"ar"` locale). Don't hand-roll a second money or date formatter.
-- **The shell** (sidebar, top bar) stays on the kit until the Desk PR moves it; a moved screen wraps its content in
+- **The shell** (sidebar, top bar) stays on the kit until its own PR (after the Desk) moves it; a moved screen wraps its content in
   `RecordScope`, which lays the desk under the shell's main area.
 - **Operator kit — screens not yet moved.** Until its PR lands, an operator screen stays on the kit in
   `src/components/ui.tsx` (`PageHeader`, `Panel`, `StatStrip`/`Stat`, `Segmented`, `Card`, `Badge`, `Table`/`Td`,

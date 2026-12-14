@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { Card, LinkButton } from "@/components/ui";
+import { Chip, RecordLinkButton, Sheet, SheetHeading } from "@/components/record/kit";
 
-// First-run activation checklist. Rendered only while a step is outstanding
-// and only for roles that can actually perform the steps (clients.write —
-// gated by the caller); a completed workspace never sees it.
+// First-run activation checklist, on the Desk. Rendered only while a step is
+// outstanding and only for roles that can actually perform the steps
+// (clients.write — gated by the caller); a completed workspace never sees it.
 
 type Step = {
   title: string;
@@ -28,7 +28,7 @@ export function GettingStarted({
   const steps: Step[] = [
     {
       title: "Add your first client",
-      detail: "The owner (or owning entity) whose portfolio you oversee — every property sits under a client.",
+      detail: "The owner (or owning entity) whose portfolio you oversee. Every property sits under a client.",
       done: hasClient,
       href: "/clients",
       cta: "Add client",
@@ -37,8 +37,8 @@ export function GettingStarted({
       title: "Onboard your first tenancy",
       detail: (
         <>
-          Scan the contract to propose landlord, tenant, property and term for your review — or{" "}
-          <Link href="/onboarding/new" className="text-navy-700 underline underline-offset-2">
+          Scan the contract to propose landlord, tenant, property and term for your review, or{" "}
+          <Link href="/onboarding/new" className="text-ink underline underline-offset-2">
             enter them by hand
           </Link>
           . Nothing is written until you confirm.
@@ -52,7 +52,7 @@ export function GettingStarted({
       ? [
           {
             title: "Invite your team",
-            detail: "Colleagues get their own sign-in and role — access is capability-scoped, never shared logins.",
+            detail: "Colleagues get their own sign-in and seat. Access is capability-scoped, never a shared login.",
             done: hasTeam,
             href: "/members",
             cta: "Invite",
@@ -65,45 +65,42 @@ export function GettingStarted({
   const firstPending = steps.findIndex((s) => !s.done);
 
   return (
-    <section className="mb-4">
-      <Card>
-        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[15px] font-semibold text-navy-900">Set up your workspace</h2>
-          <span className="figure text-xs text-muted">
-            {doneCount} of {steps.length} complete
-          </span>
-        </div>
-        <ol className="space-y-3">
-          {steps.map((step, i) => (
-            <li key={step.title} className="flex items-start gap-3">
-              <span
-                aria-hidden="true"
-                className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                  step.done
-                    ? "bg-verde-100 text-verde-700"
-                    : "border border-line bg-white text-navy-500"
-                }`}
-              >
-                {step.done ? "✓" : i + 1}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className={`text-sm font-semibold ${step.done ? "text-muted line-through" : "text-navy-900"}`}>
-                  {step.title}
-                  {step.done && <span className="sr-only"> (done)</span>}
-                </p>
-                {!step.done && <p className="mt-0.5 text-xs text-muted">{step.detail}</p>}
-              </div>
-              {!step.done && (
-                <div className="shrink-0">
-                  <LinkButton href={step.href} variant={i === firstPending ? "primary" : "secondary"}>
-                    {step.cta}
-                  </LinkButton>
+    <Sheet label="Set up your workspace" className="mb-4">
+      <SheetHeading
+        meta={
+          <>
+            <span className="figure">{doneCount}</span> of <span className="figure">{steps.length}</span> on file
+          </>
+        }
+      >
+        Set up your workspace
+      </SheetHeading>
+      <ol>
+        {steps.map((step, i) => (
+          <li key={step.title} className="flex items-start gap-4 border-t border-rule py-3 first:border-t-0 first:pt-0">
+            <span aria-hidden className="figure w-5 shrink-0 pt-0.5 text-[13px] text-ink-muted">
+              {i + 1}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className={`text-[14px] font-semibold ${step.done ? "text-ink-muted" : "text-ink"}`}>{step.title}</p>
+              {step.done ? (
+                <div className="mt-1">
+                  <Chip tone="onfile">Done</Chip>
                 </div>
+              ) : (
+                <p className="mt-0.5 text-[13px] text-ink-soft">{step.detail}</p>
               )}
-            </li>
-          ))}
-        </ol>
-      </Card>
-    </section>
+            </div>
+            {!step.done && (
+              <div className="shrink-0">
+                <RecordLinkButton href={step.href} variant={i === firstPending ? "primary" : "secondary"}>
+                  {step.cta}
+                </RecordLinkButton>
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </Sheet>
   );
 }
