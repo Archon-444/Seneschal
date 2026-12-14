@@ -3,6 +3,8 @@
 import { useId, useRef, type ReactNode } from "react";
 import { Button } from "./ui";
 import { SubmitButton } from "./SubmitButton";
+import { recordButtonClass } from "./record/kit";
+import { RecordSubmitButton } from "./record/RecordSubmitButton";
 import { useToast } from "./Toast";
 
 /**
@@ -14,6 +16,9 @@ import { useToast } from "./Toast";
  * Built on native <dialog>: showModal() gives us the focus trap, Escape to
  * close, and focus return to the trigger for free. The confirm button reflects
  * the form's pending state via SubmitButton.
+ *
+ * `look="record"` draws the same dialog in the Record look, for screens that
+ * have moved (CLAUDE.md: one register per screen).
  */
 export function ConfirmDialog({
   trigger,
@@ -26,6 +31,7 @@ export function ConfirmDialog({
   action,
   hiddenFields,
   successMessage,
+  look = "kit",
 }: {
   /** Content of the button that opens the dialog. */
   trigger: ReactNode;
@@ -41,11 +47,14 @@ export function ConfirmDialog({
   hiddenFields?: Record<string, string>;
   /** Toasted once the action resolves; omit for silent success. */
   successMessage?: string;
+  /** The register of the screen the dialog opens on. */
+  look?: "kit" | "record";
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const messageId = useId();
   const { show } = useToast();
+  const record = look === "record";
 
   // Awaits the real action before closing, so SubmitButton's pending state is
   // visible for the whole round-trip and a thrown error reaches the nearest
@@ -70,12 +79,16 @@ export function ConfirmDialog({
         role="alertdialog"
         aria-labelledby={titleId}
         aria-describedby={messageId}
-        className="seneschal-dialog m-auto w-full max-w-sm rounded border border-line bg-white p-6 shadow-lg"
+        className={
+          record
+            ? "seneschal-dialog m-auto w-full max-w-sm rounded-md border border-sheet-line bg-white p-6 text-ink shadow-lg"
+            : "seneschal-dialog m-auto w-full max-w-sm rounded border border-line bg-white p-6 shadow-lg"
+        }
       >
-        <h2 id={titleId} className="text-[15px] font-semibold text-navy-900">
+        <h2 id={titleId} className={record ? "font-slab text-[18px] font-semibold text-ink" : "text-[15px] font-semibold text-navy-900"}>
           {title}
         </h2>
-        <div id={messageId} className="mt-2 text-sm text-muted">
+        <div id={messageId} className={record ? "mt-2 text-[13.5px] leading-relaxed text-ink-soft" : "mt-2 text-sm text-muted"}>
           {message}
         </div>
         <form action={confirmAndClose} className="mt-5 flex justify-end gap-2">
@@ -83,12 +96,23 @@ export function ConfirmDialog({
             Object.entries(hiddenFields).map(([k, v]) => (
               <input key={k} type="hidden" name={k} value={v} />
             ))}
-          <Button type="button" variant="secondary" onClick={() => dialogRef.current?.close()}>
-            {cancelLabel}
-          </Button>
-          <SubmitButton variant={tone === "danger" ? "danger" : "primary"}>
-            {confirmLabel}
-          </SubmitButton>
+          {record ? (
+            <>
+              <button type="button" className={recordButtonClass("secondary")} onClick={() => dialogRef.current?.close()}>
+                {cancelLabel}
+              </button>
+              <RecordSubmitButton variant={tone === "danger" ? "danger" : "primary"}>{confirmLabel}</RecordSubmitButton>
+            </>
+          ) : (
+            <>
+              <Button type="button" variant="secondary" onClick={() => dialogRef.current?.close()}>
+                {cancelLabel}
+              </Button>
+              <SubmitButton variant={tone === "danger" ? "danger" : "primary"}>
+                {confirmLabel}
+              </SubmitButton>
+            </>
+          )}
         </form>
       </dialog>
     </>

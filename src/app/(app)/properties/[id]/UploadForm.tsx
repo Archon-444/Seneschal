@@ -5,7 +5,7 @@ import { Button, Card, Field, inputClass } from "@/components/ui";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/uploadLimits";
 import { uploadDocumentAction } from "../../actions";
 
-const KINDS = [
+export const DOCUMENT_KINDS = [
   "TENANCY_CONTRACT",
   "EJARI_CERTIFICATE",
   "CHEQUE_IMAGE",
@@ -56,8 +56,8 @@ export function UploadForm({
           <input type="file" name="file" required onChange={onFileChange} className="text-sm" />
         </Field>
         <Field label="Kind">
-          <select name="kind" className={inputClass} defaultValue={defaultKind ?? KINDS[0]}>
-            {KINDS.map((k) => (
+          <select name="kind" className={inputClass} defaultValue={defaultKind ?? DOCUMENT_KINDS[0]}>
+            {DOCUMENT_KINDS.map((k) => (
               <option key={k} value={k}>{k.replace(/_/g, " ")}</option>
             ))}
           </select>

@@ -25,20 +25,20 @@ export function RequestOwnerApprovalForm({
         <button
           type="submit"
           disabled={pending}
-          className="text-xs text-navy-500 underline-offset-2 hover:text-navy-700 underline underline-offset-2 disabled:opacity-50"
+          className="text-[12.5px] text-ink-soft underline underline-offset-2 hover:text-ink disabled:opacity-50"
         >
           {pending ? "Requesting…" : "Request owner sign-off"}
         </button>
       </form>
       {state?.ok && (
         <div className="max-w-xs text-xs">
-          <p className="text-verde-700">Share this one-time link. It is shown once:</p>
-          <code className="mt-1 block break-all rounded border border-line bg-ivory-100 p-2 text-[11px] text-navy-900">
+          <p className="text-onfile">Share this one-time link. It is shown once:</p>
+          <code className="figure mt-1 block break-all rounded-md border border-sheet-line bg-desk/50 p-2 text-[11px] text-ink">
             {state.url}
           </code>
         </div>
       )}
-      {state && !state.ok && <p className="text-xs text-claret-700">{state.error}</p>}
+      {state && !state.ok && <p className="text-[12px] text-gap">{state.error}</p>}
     </div>
   );
 }

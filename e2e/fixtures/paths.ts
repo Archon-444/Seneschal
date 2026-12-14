@@ -25,6 +25,8 @@ export interface E2EManifest {
   sourceMissingTenancyId: string;
   provisionalTenancyId: string;
   pendingEvidenceTenancyId: string;
+  /** The property file of the pending-evidence tenancy (its tenancy view). */
+  pendingEvidencePropertyId: string;
   awaitingTenantTenancyId: string;
   readyToCompleteTenancyId: string;
   completedTenancyId: string;

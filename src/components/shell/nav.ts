@@ -24,12 +24,12 @@ export interface NavItem {
 // spine + a "More" group the Sidebar collapses); MANAGE = decorrelated people-power. Marketplace
 // routes (/enquiries, /viewings) are intentionally absent — they are fail-closed server-side
 // (the `listings` quarantine) and must not be advertised (see QUARANTINE.md). Creates are NOT
-// nav nouns; they live in the header "+ New" menu (CREATE_ACTIONS). Overview keeps a
+// nav nouns; they live in the header "+ New" menu (CREATE_ACTIONS). Desk keeps a
 // portfolio-read cap on purpose: it is the home only for roles whose dashboard resolves —
-// dropping the cap would advertise a dead Overview to ORG_ADMIN (people-power, no data).
+// dropping the cap would advertise a dead Desk to ORG_ADMIN (people-power, no data).
 export const NAV: NavItem[] = [
   // WORK — primary spine (daily)
-  { href: "/dashboard", label: "Overview", icon: "dashboard", cap: "properties.read", zone: "WORK", tier: "primary" },
+  { href: "/dashboard", label: "Desk", icon: "dashboard", cap: "properties.read", zone: "WORK", tier: "primary" },
   { href: "/renewals", label: "Renewals", icon: "renewals", cap: "renewals.read", zone: "WORK", tier: "primary" },
   { href: "/properties", label: "Properties", icon: "properties", cap: "properties.read", zone: "WORK", tier: "primary" },
   { href: "/clients", label: "Clients", icon: "clients", cap: "clients.read", zone: "WORK", tier: "primary" },

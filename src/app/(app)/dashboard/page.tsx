@@ -1,239 +1,208 @@
 import Link from "next/link";
 import { requireCtx } from "@/server/auth/request";
-import { hasCapability } from "@/server/authz";
-import { activationStatus, dashboardKpis, upcomingWindow } from "@/server/services/dashboard";
-import { deadlineNextAction, listDeadlines } from "@/server/services/deadlines";
-import { listRiskFlags } from "@/server/services/risk";
-import { listRenewalPipeline } from "@/server/services/renewals";
-import { formatDubaiDate, todayInDubai } from "@/server/calculators/dates";
+import { loadDesk, type DeskEntry } from "@/server/services/desk";
+import { formatDubaiDate } from "@/server/calculators/dates";
 import {
-  Badge,
-  EmptyState,
-  Footnote,
-  LinkButton,
-  Money,
-  PageHeader,
-  Panel,
-  ScopeLink,
-  Stat,
-  StatStrip,
-  Table,
-  Td,
-} from "@/components/ui";
+  Chip,
+  RecordFootnote,
+  RecordLinkButton,
+  RecordScope,
+  Sheet,
+  SheetHeading,
+  SheetNote,
+} from "@/components/record/kit";
 import { GettingStarted } from "./GettingStarted";
 
-const RENEWAL_DEADLINE_KINDS = ["NOTICE_GATE", "CONTRACT_EXPIRY", "RENEWAL_DATE", "TENANT_RESPONSE_DUE"];
+// Custody's Desk (CLAUDE.md, screen order step 3) replaces the old overview:
+// what is on my desk, and who am I chasing. The rows come from buildDesk over
+// the same scoped services the overview used; this page only lays them out.
 
-function daysCell(days: number, gatePassed: boolean) {
+const SHOWN = 12;
+
+function DueCell({ entry }: { entry: DeskEntry }) {
+  if (!entry.dueAt) return <span className="text-ink-muted">No date</span>;
+  const days = entry.days ?? 0;
   return (
-    <span className={`figure ${gatePassed ? "text-claret-500" : days <= 30 ? "text-navy-900" : "text-muted"}`}>
-      {gatePassed ? `−${Math.abs(days)}` : days}
+    <span className="flex flex-col">
+      <span className="figure whitespace-nowrap text-ink">{formatDubaiDate(entry.dueAt)}</span>
+      {/* A past date only counts down when it still binds (an overdue step);
+          a renewal step past a gate that was met shows the date alone. */}
+      {(entry.overdue || days >= 0) && (
+        <span className={`figure whitespace-nowrap text-[12px] ${entry.overdue ? "text-gap" : "text-ink-muted"}`}>
+          {days === 0 ? "today" : days < 0 ? `${Math.abs(days)} d over` : `in ${days} d`}
+        </span>
+      )}
     </span>
   );
 }
 
-export default async function DashboardPage() {
+/** A notice gate keeps its own colour; anything else overdue reads as a gap. */
+function StateCell({ entry, idle }: { entry: DeskEntry; idle: { tone: "pending" | "neutral"; text: string } }) {
+  if (entry.gate === "OPEN") {
+    return (
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] text-ink-soft">
+        <span aria-hidden className="h-2 w-2 shrink-0 rounded-[1px] bg-gate-open" />
+        Gate open
+      </span>
+    );
+  }
+  if (entry.gate === "MISSED") return <Chip tone="gap">Gate missed</Chip>;
+  if (entry.overdue) return <Chip tone="gap">Overdue</Chip>;
+  return <Chip tone={idle.tone}>{idle.text}</Chip>;
+}
+
+function StepLink({ entry }: { entry: DeskEntry }) {
+  return (
+    <Link href={entry.href} title={entry.reason} className="font-medium text-ink underline-offset-2 hover:underline">
+      {entry.label}
+    </Link>
+  );
+}
+
+function More({ total, href, noun }: { total: number; href: string; noun: string }) {
+  if (total <= SHOWN) return null;
+  return (
+    <p className="mt-3 text-[13px] text-ink-soft">
+      <span className="figure">{total - SHOWN}</span> more {noun}.{" "}
+      <Link href={href} className="font-medium text-ink underline underline-offset-2">
+        See all
+      </Link>
+    </p>
+  );
+}
+
+/** One list for every sheet: due date, the step and what it concerns, its
+ *  state. Three columns from sm up; on a phone the date and state share the
+ *  top line and the step runs full width beneath. */
+function DeskList({ entries, idle, chasing = false }: { entries: DeskEntry[]; idle: { tone: "pending" | "neutral"; text: string }; chasing?: boolean }) {
+  return (
+    <ul>
+      {entries.slice(0, SHOWN).map((entry) => (
+        <li
+          key={entry.key}
+          className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 border-t border-rule py-2.5 text-[13.5px] sm:grid-cols-[7.5rem_minmax(0,1fr)_7rem]"
+        >
+          <div className="sm:order-1">
+            <DueCell entry={entry} />
+          </div>
+          <div className="justify-self-end sm:order-3 sm:justify-self-start">
+            <StateCell entry={entry} idle={idle} />
+          </div>
+          <div className="col-span-2 min-w-0 sm:order-2 sm:col-span-1">
+            {chasing && <span className="block font-medium text-ink">{entry.party ?? "Unassigned"}</span>}
+            <StepLink entry={entry} />
+            <span className="block text-[12.5px] text-ink-soft">{entry.subject}</span>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export default async function DeskPage() {
   const ctx = await requireCtx();
-  const canOnboard = hasCapability(ctx, "clients.write");
-  const canReadDeadlines = hasCapability(ctx, "deadlines.read");
-  const canReadPayments = hasCapability(ctx, "payments.read");
-  const canReadProofs = hasCapability(ctx, "proofs.read");
-  const canReadRenewals = hasCapability(ctx, "renewals.read");
-  const canReadRisk = hasCapability(ctx, "riskflags.read");
-  const canReport = hasCapability(ctx, "reports.read");
-  const today = todayInDubai();
-  const [kpis, deadlines, flags, pipeline, activation] = await Promise.all([
-    dashboardKpis(ctx),
-    // Same window as the "Deadlines · next 30 days" stat, so the panel label holds.
-    canReadDeadlines ? listDeadlines(ctx, upcomingWindow(today)) : Promise.resolve([]),
-    canReadRisk ? listRiskFlags(ctx) : Promise.resolve([]),
-    canReadRenewals ? listRenewalPipeline(ctx) : Promise.resolve([]),
-    canOnboard ? activationStatus(ctx) : null,
-  ]);
-  const upliftAtRisk = pipeline.reduce((sum, r) => sum + (r.valueAtRisk ?? 0), 0);
-  const upcoming = deadlines.slice(0, 8);
-  const urgencyRank = { CRITICAL: 0, WARN: 1, NORMAL: 2, NONE: 3 } as const;
-  const renewalActions = pipeline
-    .filter((row) => row.nextAction.urgency !== "NONE")
-    .sort(
-      (a, b) =>
-        urgencyRank[a.nextAction.urgency] - urgencyRank[b.nextAction.urgency] ||
-        a.noticeGateAt.getTime() - b.noticeGateAt.getTime(),
-    )
-    .slice(0, 8);
+  const { today, kpis, desk, activation, showTeamStep, canReport } = await loadDesk(ctx);
+  const overdueMine = desk.mine.filter((e) => e.overdue).length;
+  const overdueChasing = desk.chasing.filter((e) => e.overdue).length;
 
   return (
-    <>
-      <PageHeader
-        title="Overview"
-        subtitle={`${formatDubaiDate(today)} · Asia/Dubai`}
-        actions={canReport ? <LinkButton href="/reports">Generate monthly report</LinkButton> : undefined}
-      />
+    <RecordScope>
+      <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-slab text-[28px] font-semibold leading-tight text-ink">Desk</h1>
+          <p className="mt-1 text-[13.5px] text-ink-soft">
+            <span className="figure">{formatDubaiDate(today)}</span> · <span className="figure">{kpis.properties}</span>{" "}
+            {kpis.properties === 1 ? "property" : "properties"} · <span className="figure">{kpis.tenancies}</span> active{" "}
+            {kpis.tenancies === 1 ? "tenancy" : "tenancies"}
+          </p>
+        </div>
+        {canReport && <RecordLinkButton href="/reports">Monthly report</RecordLinkButton>}
+      </header>
 
       {activation && (
         <GettingStarted
           hasClient={activation.hasClient}
           hasTenancy={activation.hasTenancy}
           hasTeam={activation.hasTeam}
-          showTeamStep={hasCapability(ctx, "members.read")}
+          showTeamStep={showTeamStep}
         />
       )}
 
-      {/* One strip: the figures that cost money if ignored first, then standing counts. */}
-      <StatStrip className="mb-4">
-        {canReadDeadlines && kpis.overdueDeadlines != null && (
-          <Stat
-            label="Overdue deadlines"
-            value={kpis.overdueDeadlines}
-            tone={kpis.overdueDeadlines > 0 ? "danger" : "default"}
-            href="/calendar"
-          />
-        )}
-        {canReadPayments && kpis.latePayments != null && (
-          <Stat
-            label="Late / bounced cheques"
-            value={kpis.latePayments}
-            tone={kpis.latePayments > 0 ? "danger" : "default"}
-            href="/payments?status=problem"
-          />
-        )}
-        {canReadRisk && kpis.openFlags != null && (
-          <Stat label="Open risk flags" value={kpis.openFlags} tone={kpis.openFlags > 0 ? "warn" : "default"} href="/risk" />
-        )}
-        {canReadDeadlines && kpis.upcomingDeadlines != null && (
-          <Stat label="Deadlines · next 30 days" value={kpis.upcomingDeadlines} href="/calendar" />
-        )}
-        {canReadProofs && kpis.openProofs != null && (
-          <Stat label="Open proof requests" value={kpis.openProofs} href="/proofs" />
-        )}
-        <Stat label="Properties / active tenancies" value={`${kpis.properties} / ${kpis.tenancies}`} href="/properties" />
-        {canReadRenewals && (
-          <Stat
-            label="Est. permissible uplift · 120 days"
-            value={<Money amount={upliftAtRisk} />}
-            sub="captured-index renewals · estimate only"
-            href="/renewals"
-          />
-        )}
-      </StatStrip>
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Sheet label="On my desk">
+          <SheetHeading
+            meta={
+              desk.mine.length > 0 ? (
+                <>
+                  <span className="figure">{desk.mine.length}</span> {desk.mine.length === 1 ? "step" : "steps"}
+                  {overdueMine > 0 && (
+                    <>
+                      {" "}· <span className="figure text-gap">{overdueMine}</span> overdue
+                    </>
+                  )}
+                </>
+              ) : undefined
+            }
+          >
+            On my desk
+          </SheetHeading>
+          {desk.mine.length === 0 ? (
+            <SheetNote>Nothing is waiting on this workspace today.</SheetNote>
+          ) : (
+            <DeskList entries={desk.mine} idle={{ tone: "neutral", text: "Due" }} />
+          )}
+          <More total={desk.mine.length} href="/renewals?sort=urgency" noun="steps in the renewal queue and calendar" />
+        </Sheet>
 
-      {canReadRenewals && (
-        <Panel
-          className="mb-4"
-          title="Next actions"
-          meta={renewalActions.length > 0 ? `${renewalActions.length} of ${pipeline.length} renewals need a step` : undefined}
-          actions={
-            <Link href="/renewals?sort=urgency" className="text-[12.5px] font-medium text-navy-700 hover:underline">
-              Full queue
-            </Link>
+        <Sheet label="Chasing">
+          <SheetHeading
+            meta={
+              desk.chasing.length > 0 ? (
+                <>
+                  <span className="figure">{desk.chasing.length}</span> outstanding
+                  {overdueChasing > 0 && (
+                    <>
+                      {" "}· <span className="figure text-gap">{overdueChasing}</span> overdue
+                    </>
+                  )}
+                </>
+              ) : undefined
+            }
+          >
+            Chasing
+          </SheetHeading>
+          {desk.chasing.length === 0 ? (
+            <SheetNote>No one owes this workspace a reply, a proof or a payment.</SheetNote>
+          ) : (
+            <DeskList entries={desk.chasing} idle={{ tone: "pending", text: "Waiting" }} chasing />
+          )}
+          <More total={desk.chasing.length} href="/proofs" noun="items outstanding" />
+        </Sheet>
+      </div>
+
+      <Sheet label="Next 30 days" className="mt-4">
+        <SheetHeading
+          meta={
+            <>
+              <span className="figure">{formatDubaiDate(today)}</span> to{" "}
+              <span className="figure">{formatDubaiDate(new Date(today.getTime() + 30 * 86_400_000))}</span>
+            </>
           }
         >
-          {renewalActions.length === 0 ? (
-            <div className="p-3">
-              <EmptyState message="No renewal action is currently due." />
-            </div>
-          ) : (
-            <Table bare stack headers={["Action", "Unit", "Owner", "Notice gate", "Days", "Urgency", "Responsible"]}>
-              {renewalActions.map((row) => (
-                <tr key={row.tenancyId}>
-                  <Td label="Action" className="whitespace-nowrap">
-                    <Link
-                      href={row.nextAction.href}
-                      title={row.nextAction.reason}
-                      className="font-medium text-navy-900 hover:underline"
-                    >
-                      {row.nextAction.label}
-                    </Link>
-                  </Td>
-                  <Td label="Unit" className="whitespace-nowrap">{row.unit || "Unit"}</Td>
-                  <Td label="Owner" className="whitespace-nowrap text-navy-700">{row.ownerName ?? "—"}</Td>
-                  <Td label="Notice gate" className="figure whitespace-nowrap">{formatDubaiDate(row.noticeGateAt)}</Td>
-                  <Td label="Days" className="text-right">{daysCell(row.daysToGate, row.gatePassed)}</Td>
-                  <Td label="Urgency"><Badge value={row.nextAction.urgency} /></Td>
-                  <Td label="Responsible" className="text-muted"><span className="block max-w-[14rem] truncate" title={row.nextAction.responsibleLayer ?? undefined}>{row.nextAction.responsibleLayer ?? "—"}</span></Td>
-                </tr>
-              ))}
-            </Table>
-          )}
-        </Panel>
-      )}
+          Next 30 days
+        </SheetHeading>
+        {desk.ahead.length === 0 ? (
+          <SheetNote>No other dates fall in the next 30 days.</SheetNote>
+        ) : (
+          <DeskList entries={desk.ahead} idle={{ tone: "neutral", text: "Scheduled" }} />
+        )}
+        <More total={desk.ahead.length} href="/calendar" noun="dates on the calendar" />
+      </Sheet>
 
-      {(canReadDeadlines || canReadRisk) && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {canReadDeadlines && (
-            <Panel
-              title="Upcoming"
-              meta="next 30 days"
-              actions={<Link href="/calendar" className="text-[12.5px] font-medium text-navy-700 hover:underline">Calendar</Link>}
-            >
-              {upcoming.length === 0 ? (
-                <div className="p-3">
-                  <EmptyState message="No upcoming deadlines. The calendar is clear." />
-                </div>
-              ) : (
-                <Table bare stack headers={["Due", "Item", "Unit", "Urgency"]}>
-                  {upcoming.map((d) => {
-                    const hot = d.kind === "NOTICE_GATE";
-                    const renewal = d.tenancyId ? pipeline.find((row) => row.tenancyId === d.tenancyId) : null;
-                    const canonical = renewal && RENEWAL_DEADLINE_KINDS.includes(d.kind) ? renewal.nextAction : null;
-                    const fallback = deadlineNextAction(d);
-                    const label = canonical ? canonical.label : fallback.label;
-                    const reason = canonical ? canonical.reason : fallback.reason;
-                    const href = canonical ? canonical.href : fallback.href;
-                    const urgency = canonical ? canonical.urgency : hot ? "CRITICAL" : "SCHEDULED";
-                    const unit = d.tenancy?.property
-                      ? `${d.tenancy.property.community}${d.tenancy.property.unitNo ? ` · ${d.tenancy.property.unitNo}` : ""}`
-                      : "—";
-                    return (
-                      <tr key={d.id}>
-                        <Td label="Due" className="figure whitespace-nowrap">{formatDubaiDate(d.dueAt)}</Td>
-                        <Td label="Item" className="whitespace-nowrap">
-                          <Link href={href} title={reason} className="font-medium text-navy-900 hover:underline">
-                            {label}
-                          </Link>
-                        </Td>
-                        <Td label="Unit" className="whitespace-nowrap text-navy-700">{unit}</Td>
-                        <Td label="Urgency"><Badge value={urgency} /></Td>
-                      </tr>
-                    );
-                  })}
-                </Table>
-              )}
-            </Panel>
-          )}
-          {canReadRisk && (
-            <Panel
-              title="Open risk flags"
-              meta={flags.length > 0 ? String(flags.length) : undefined}
-              actions={<Link href="/risk" className="text-[12.5px] font-medium text-navy-700 hover:underline">All flags</Link>}
-            >
-              {flags.length === 0 ? (
-                <div className="p-3">
-                  <EmptyState message="No open risk flags." />
-                </div>
-              ) : (
-                <Table bare headers={["Raised", "Code", "Scope", "Severity"]}>
-                  {flags.slice(0, 8).map((f) => (
-                    <tr key={f.id}>
-                      <Td className="figure whitespace-nowrap">{formatDubaiDate(f.raisedAt)}</Td>
-                      <Td className="whitespace-nowrap font-medium">
-                        {f.code.charAt(0) + f.code.slice(1).toLowerCase().replace(/_/g, " ")}
-                      </Td>
-                      <Td className="whitespace-nowrap"><ScopeLink scopeType={f.scopeType} scopeId={f.scopeId} /></Td>
-                      <Td><Badge value={f.severity} /></Td>
-                    </tr>
-                  ))}
-                </Table>
-              )}
-            </Panel>
-          )}
-        </div>
-      )}
-
-      <Footnote>
+      <RecordFootnote>
         Seneschal keeps the record and the evidence. It does not hold funds, broker deals, or give legal advice.
         Figures are rule-based; review before acting.
-      </Footnote>
-    </>
+      </RecordFootnote>
+    </RecordScope>
   );
 }

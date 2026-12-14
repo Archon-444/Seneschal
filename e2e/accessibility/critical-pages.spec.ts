@@ -16,6 +16,8 @@ test("operator pilot pages have no serious accessibility violations", async ({ b
     "/dashboard",
     "/renewals",
     `/renewals/${manifest.pendingEvidenceTenancyId}`,
+    `/properties/${manifest.pendingEvidencePropertyId}`,
+    `/properties/${manifest.pendingEvidencePropertyId}?tab=payments`,
     "/evidence",
     "/proofs",
   ]) {
