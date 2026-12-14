@@ -109,6 +109,12 @@ export function formatDubaiDate(d: Date, locale: "en" | "ar" = "en"): string {
   });
 }
 
+/** Day and month without the year ("04 Sept"), for a scale that shows the year
+ *  elsewhere (the tenancy lifeline). Same en-GB convention as formatDubaiDate. */
+export function formatDubaiDayMonth(d: Date): string {
+  return toUtcDateOnly(d).toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" });
+}
+
 /**
  * Display a real timestamp (a time slot — e.g. Viewing.scheduledAt — NOT a
  * date-only contract date) in Dubai local convention: "15 Sept 2026, 14:30".

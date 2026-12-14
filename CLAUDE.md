@@ -12,16 +12,20 @@ check the result against the rules below before shipping.
 
 - **The Record look** is the target for every screen: grey-green `desk` ground, white sheets, Zilla Slab titles,
   Public Sans text, IBM Plex Mono figures, one violet `seal` colour. Tokens `desk`, `sheet-line`, `rule`,
-  `ink`/`ink-soft`/`ink-muted`, `seal`, `onfile`/`gap` (+ `-tint`) live in `globals.css`; the Record fonts and radii
-  are scoped to the `.record` wrapper (fonts loaded in `src/app/link/layout.tsx`); shared pieces are in
-  `src/app/link/[token]/parts.tsx` — lift them into a shared module when an operator screen first needs them.
-  - `seal` marks issue stamps and citation marks only. `onfile` = recorded / on file, `gap` = missing / error.
-  - **Gates** (notice deadlines, renewal steps) get one colour each for open, met and missed, and nothing else uses
-    those three colours. The lifeline PR defines them as tokens.
+  `ink`/`ink-soft`/`ink-muted`, `seal`, `onfile`/`pending`/`gap` (+ `-tint`), `gate-open` live in `globals.css`; the
+  Record fonts (`src/lib/recordFonts.ts`) and radii are scoped to the `.record` wrapper. Operator screens build from
+  `src/components/record/` (`RecordScope`, `Sheet`, `SheetHeading`, `RecordButton`/`RecordLinkButton`, `RecordField` +
+  `recordInputClass`, `RecordTable`/`RecordCell`, `Chip`, `Callout`, `Cite`/`CiteNotes`, `Figure`, `Lifeline`,
+  `ExhibitStrip`); the bilingual link-page pieces stay in `src/app/link/[token]/parts.tsx`.
+  - `seal` marks issue stamps and citation marks only. `onfile` = recorded / on file, `pending` = started, not
+    finished, `gap` = missing / error.
+  - **Gates** (notice deadlines) get one colour each: open = `gate-open`, which nothing else uses; met = `onfile`;
+    missed = `gap`. The lifeline and exhibit bundle are pure builders (`src/server/services/lifeline.ts`,
+    `exhibits.ts`) fed by the renewal workspace — no query of their own, no schema.
 - **Screen order** — each step is its own PR; a screen moves whole, with its baselines, never piecemeal:
   1. Secure-link pages (`src/app/link`): done, bilingual.
-  2. Tenancy and renewal pages: Horizon's tenancy lifeline on top (one component; built from `Deadline` rows with
-     their rule and version, cheque schedules and renewal events — no schema change), Record's exhibit bundle below.
+  2. Tenancy and renewal pages: Horizon's tenancy lifeline on top, Record's exhibit bundle below. The renewal case
+     (`/renewals/[tenancyId]`) has moved; the tenancy view on the property page is next.
   3. Home: Custody's Desk replaces the dashboard — what's mine, and who am I chasing.
   4. Evidence: Record's numbered register, each entry pointing to the exhibit it proves.
 - **Both registers**: Public Sans for text, IBM Plex Mono for money and dates (`.figure`) — money and dates are
@@ -30,6 +34,8 @@ check the result against the rules below before shipping.
   never taglines; legal or scope notes go in a footnote, not a card. Money text goes through `formatAed`
   (`src/lib/money.ts`); dates through `formatDubaiDate` / `todayInDubai` (`src/server/calculators/dates.ts`; both
   date formatters take an `"ar"` locale). Don't hand-roll a second money or date formatter.
+- **The shell** (sidebar, top bar) stays on the kit until the Desk PR moves it; a moved screen wraps its content in
+  `RecordScope`, which lays the desk under the shell's main area.
 - **Operator kit — screens not yet moved.** Until its PR lands, an operator screen stays on the kit in
   `src/components/ui.tsx` (`PageHeader`, `Panel`, `StatStrip`/`Stat`, `Segmented`, `Card`, `Badge`, `Table`/`Td`,
   `Money`, `Field`, `inputClass`, `SearchForm`, `Footnote`…) and its palette: surfaces `ivory-50` / `ivory-100` /

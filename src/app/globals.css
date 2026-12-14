@@ -58,6 +58,11 @@
   --color-onfile-tint: #e2efe8;
   --color-gap: #a8231b;         /* missing / error */
   --color-gap-tint: #f7e4e1;
+  --color-pending: #7a5410;      /* in progress: started, not finished */
+  --color-pending-tint: #f3e7cc;
+  /* Gates (notice deadlines): one colour each for open, met and missed. Open
+     is reserved for an open gate; met and missed read as on file and gap. */
+  --color-gate-open: #b4470c;
 
   --radius: 4px;
   --radius-sm: 3px;

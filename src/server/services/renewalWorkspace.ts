@@ -5,6 +5,9 @@ import { EVIDENCE_LABELS, listEvidenceForTenancy } from "./evidenceQuery";
 import { getEvidenceTimeline } from "./evidenceReadModel";
 import { getRenewalRisk, type RenewalRisk } from "./renewals";
 import type { RenewalNextActionCode } from "./renewalNextAction";
+import { todayInDubai } from "../calculators/dates";
+import { buildLifeline, gateState, type LifelineStepInput } from "./lifeline";
+import { buildExhibitBundle } from "./exhibits";
 
 export type RenewalTaskCode =
   | "ASSESS_SOURCE"
@@ -257,9 +260,39 @@ export async function getRenewalWorkspace(ctx: AuthzContext, tenancyId: string) 
     receipts,
   });
 
+  const today = todayInDubai();
+  const t = risk.tenancy;
+  const payments = t.paymentItems.map((item) => ({
+    seq: item.seq,
+    dueDate: item.dueDate,
+    amount: Number(item.amount),
+    status: item.status,
+  }));
+  const lifeline = buildLifeline({
+    today,
+    term: { start: t.startDate, end: t.endDate },
+    payments,
+    gateAt: risk.noticeGateAt,
+    noticeServedAt: risk.currentNotice?.status === "SERVED" ? risk.currentNotice.servedAt : null,
+    steps: lifelineSteps(risk, events, successor),
+    next: nextTerm(risk, successor),
+  });
+  const exhibits = buildExhibitBundle({
+    contractOnFile: t.contractDocId != null,
+    ejariNo: t.ejariNo,
+    payments,
+    index: risk.latestIndex,
+    notice: risk.currentNotice,
+    gate: gateState({ today, gateAt: risk.noticeGateAt, noticeServedAt: risk.currentNotice?.status === "SERVED" ? risk.currentNotice.servedAt : null }),
+    offers: risk.offers,
+    successor,
+  });
+
   return {
     risk,
     tasks,
+    lifeline,
+    exhibits,
     events: presentedTimeline?.events ?? [],
     successor: successor
       ? { ...successor, annualRent: Number(successor.annualRent), href: `/renewals/${successor.id}` }
@@ -271,4 +304,79 @@ export async function getRenewalWorkspace(ctx: AuthzContext, tenancyId: string) 
       canExportEvidence: hasCapability(ctx, "evidence.export"),
     },
   };
+}
+
+const SERVICE_WORDS: Record<string, string> = {
+  EMAIL: "Email",
+  COURIER: "Courier",
+  IN_PERSON: "In person",
+  REGISTERED_POST: "Registered post",
+  OTHER: "Other method",
+};
+
+/** The renewal steps the lifeline draws, from records the workspace already
+ *  holds. Approval steps come from evidence, so they appear only for roles that
+ *  can read evidence. */
+export function lifelineSteps(
+  risk: RenewalRisk,
+  events: { type: EvidenceType; createdAt: Date }[],
+  successor: { createdAt: Date } | null,
+): LifelineStepInput[] {
+  const steps: LifelineStepInput[] = [];
+  if (risk.latestIndex) {
+    steps.push({
+      key: "index",
+      label: risk.latestIndex.provisional ? "Index estimate, provisional" : "Index captured",
+      at: risk.latestIndex.capturedAt,
+      amount: risk.latestIndex.marketRentAvg,
+      done: true,
+    });
+  }
+  if (risk.renewalCase) {
+    steps.push({ key: "case", label: "Case opened", at: risk.renewalCase.createdAt, done: true });
+  }
+  for (const event of events) {
+    if (event.type === "APPROVAL_GRANTED") steps.push({ key: `approval-${event.createdAt.getTime()}`, label: "Owner approved", at: event.createdAt, done: true });
+    if (event.type === "APPROVAL_REJECTED") steps.push({ key: `approval-${event.createdAt.getTime()}`, label: "Owner declined", at: event.createdAt, done: true });
+  }
+  const notice = risk.currentNotice;
+  if (notice?.status === "SERVED" && notice.servedAt) {
+    const method = notice.serviceMethod ? SERVICE_WORDS[notice.serviceMethod] : null;
+    steps.push({ key: "notice", label: "Notice served", at: notice.servedAt, detail: method ? `${method}, proof on file` : "proof on file", done: true });
+  } else if (notice?.status === "SERVICE_RECORDED_PENDING_EVIDENCE") {
+    steps.push({ key: "notice", label: "Service recorded", at: notice.attestedAt ?? notice.generatedAt, detail: "awaiting proof", done: false });
+  }
+  for (const offer of risk.offers) {
+    if (offer.party === "LANDLORD" && offer.sentToTenantAt) {
+      steps.push({ key: `offer-${offer.id}`, label: `Offer v${offer.version} sent`, at: offer.sentToTenantAt, done: true });
+    }
+    if (offer.party === "TENANT") {
+      steps.push({ key: `counter-${offer.id}`, label: `Tenant countered, v${offer.version}`, at: offer.createdAt, amount: offer.annualRent, done: true });
+    }
+    if (offer.status === "ACCEPTED") {
+      steps.push({ key: `agreed-${offer.id}`, label: "Terms agreed", at: offer.createdAt, amount: offer.annualRent, done: true });
+    }
+  }
+  if (successor) {
+    steps.push({ key: "successor", label: "Next tenancy created", at: successor.createdAt, done: true });
+  }
+  return steps;
+}
+
+/** The next term the lifeline draws after this one: the successor if it
+ *  exists, else agreed or offered terms for the year after expiry. */
+function nextTerm(
+  risk: RenewalRisk,
+  successor: { startDate: Date; endDate: Date; annualRent: unknown } | null,
+): { start: Date; end: Date; annualRent: number; agreed: boolean } | null {
+  if (successor) {
+    return { start: successor.startDate, end: successor.endDate, annualRent: Number(successor.annualRent), agreed: true };
+  }
+  const accepted = risk.offers.find((offer) => offer.status === "ACCEPTED");
+  const offered = [...risk.offers].reverse().find((offer) => offer.party === "LANDLORD" && offer.sentToTenantAt && offer.status === "SENT");
+  const terms = accepted ?? offered;
+  if (!terms) return null;
+  const start = new Date(risk.tenancy.endDate.getTime() + 86_400_000);
+  const end = new Date(Date.UTC(start.getUTCFullYear() + 1, start.getUTCMonth(), start.getUTCDate()) - 86_400_000);
+  return { start, end, annualRent: terms.annualRent, agreed: Boolean(accepted) };
 }

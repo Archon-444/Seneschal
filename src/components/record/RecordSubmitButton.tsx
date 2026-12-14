@@ -1,0 +1,24 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { useFormStatus } from "react-dom";
+import { recordButtonClass } from "./kit";
+
+/** The Record-look submit button: reflects its form's pending state, like the
+ *  operator kit's SubmitButton, without touching the action. */
+export function RecordSubmitButton({
+  children,
+  pendingLabel,
+  variant = "primary",
+}: {
+  children: ReactNode;
+  pendingLabel?: string;
+  variant?: "primary" | "secondary";
+}) {
+  const { pending } = useFormStatus();
+  return (
+    <button type="submit" disabled={pending} aria-busy={pending} className={recordButtonClass(variant)}>
+      {pending ? (pendingLabel ?? "Working…") : children}
+    </button>
+  );
+}
