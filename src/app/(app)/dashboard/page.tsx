@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireCtx } from "@/server/auth/request";
 import { hasCapability } from "@/server/authz";
-import { activationStatus, dashboardKpis } from "@/server/services/dashboard";
+import { activationStatus, dashboardKpis, upcomingWindow } from "@/server/services/dashboard";
 import { deadlineNextAction, listDeadlines } from "@/server/services/deadlines";
 import { listRiskFlags } from "@/server/services/risk";
 import { listRenewalPipeline } from "@/server/services/renewals";
@@ -41,16 +41,17 @@ export default async function DashboardPage() {
   const canReadRenewals = hasCapability(ctx, "renewals.read");
   const canReadRisk = hasCapability(ctx, "riskflags.read");
   const canReport = hasCapability(ctx, "reports.read");
+  const today = todayInDubai();
   const [kpis, deadlines, flags, pipeline, activation] = await Promise.all([
     dashboardKpis(ctx),
-    canReadDeadlines ? listDeadlines(ctx) : Promise.resolve([]),
+    // Same window as the "Deadlines · next 30 days" stat, so the panel label holds.
+    canReadDeadlines ? listDeadlines(ctx, upcomingWindow(today)) : Promise.resolve([]),
     canReadRisk ? listRiskFlags(ctx) : Promise.resolve([]),
     canReadRenewals ? listRenewalPipeline(ctx) : Promise.resolve([]),
     canOnboard ? activationStatus(ctx) : null,
   ]);
-  const today = todayInDubai();
   const upliftAtRisk = pipeline.reduce((sum, r) => sum + (r.valueAtRisk ?? 0), 0);
-  const upcoming = deadlines.filter((d) => d.dueAt >= today).slice(0, 8);
+  const upcoming = deadlines.slice(0, 8);
   const urgencyRank = { CRITICAL: 0, WARN: 1, NORMAL: 2, NONE: 3 } as const;
   const renewalActions = pipeline
     .filter((row) => row.nextAction.urgency !== "NONE")

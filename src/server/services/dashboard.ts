@@ -6,6 +6,12 @@ import { todayInDubai } from "../calculators/dates";
 
 // Workspace dashboard + client-viewer + delegate dashboard KPIs (T10.2).
 
+/** The dashboard's "next 30 days": today through today + 30, Dubai date-only,
+ *  both ends inclusive. The KPI count and the Upcoming panel share it. */
+export function upcomingWindow(today: Date = todayInDubai()): { from: Date; to: Date } {
+  return { from: today, to: new Date(today.getTime() + 30 * 86_400_000) };
+}
+
 export async function dashboardKpis(ctx: AuthzContext) {
   require_(ctx, "properties.read");
   // A delegate (MANAGING_AGENT) is confined to its assigned properties; a CLIENT_VIEWER
@@ -19,8 +25,7 @@ export async function dashboardKpis(ctx: AuthzContext) {
       ? await resolveClientScopeIds(ctx.workspaceId, ctx.clientPrincipalId)
       : null;
   const wsScope = delegate ? { workspaceId: ctx.workspaceId } : scope(ctx);
-  const today = todayInDubai();
-  const in30 = new Date(today.getTime() + 30 * 86_400_000);
+  const { from: today, to: in30 } = upcomingWindow();
 
   const [properties, tenancies, upcomingDeadlines, overdueDeadlines, openFlags, openProofs, latePayments] =
     await Promise.all([
