@@ -22,9 +22,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
       </a>
       <header className="flex items-center justify-between border-b border-navy-800 bg-navy-900 px-8 py-4">
         <Link href="/admin" className="flex items-center gap-2 text-[15px] font-semibold text-white">
-          <span aria-hidden="true">
-            <Logo className="h-6 w-6 shrink-0" />
-          </span>
+          <Logo decorative reversed className="h-6 w-6 shrink-0" />
           Seneschal · Platform console
         </Link>
         <div className="flex items-center gap-4 text-xs text-ivory-200">

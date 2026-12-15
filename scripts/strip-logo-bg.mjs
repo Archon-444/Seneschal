@@ -9,7 +9,7 @@
 // margins, re-pad to a centred square, and re-encode RGBA.
 //
 // Reads public/logo2.png (white-bg source) and writes the transparent public/seneschal-logo.png
-// (the path src/components/Logo.tsx renders). Run: node scripts/strip-logo-bg.mjs
+// (legacy shield only). Run: node scripts/strip-logo-bg.mjs
 
 import { readFileSync, writeFileSync } from "node:fs";
 import zlib from "node:zlib";

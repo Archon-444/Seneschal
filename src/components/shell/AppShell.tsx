@@ -112,7 +112,7 @@ export function AppShell({
       onClick={onNavigate}
       className={`flex min-w-0 items-center text-white ${full ? "gap-2" : "justify-center"}`}
     >
-      <Logo className="h-6 w-6 shrink-0" />
+      <Logo decorative={full} reversed className="h-6 w-6 shrink-0" />
       {full && (
         <span className="min-w-0">
           <span className="block truncate text-[13px] font-semibold leading-tight">Seneschal</span>

@@ -32,7 +32,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
     <div className="flex min-h-screen items-center justify-center bg-ivory-50 px-4 py-10">
       <div className="w-full max-w-md">
         <div className="mb-6 flex items-center justify-center gap-2 text-navy-900">
-          <Logo className="h-8 w-8" />
+          <Logo decorative className="h-8 w-8" />
           <span className="text-xl font-semibold">Seneschal</span>
         </div>
         <div className="rounded border border-line bg-white p-6">

@@ -2,19 +2,12 @@
 
 Files here are served from the site root (e.g. `public/x.png` → `/x.png`).
 
-## Brand logo
+## The Arch
 
-The login screen and the app sidebar render the brand mark from
-**`public/seneschal-logo.png`** via `src/components/Logo.tsx`.
+The app renders the navy and brass Arch inline through `src/components/Logo.tsx`.
+Use `reversed` on dark backgrounds and `decorative` when the Seneschal name
+is already visible. The browser icon in `src/app/icon.svg` uses simplified
+geometry on a 16 px grid and adapts to the browser colour scheme.
 
-The PNG is **not committed** — drop it in locally as `seneschal-logo.png`.
-Recommended:
-
-- **Square** (e.g. 512×512 or 1024×1024) — `Logo` renders it square, so a square
-  source avoids distortion.
-- **Transparent background** (just the gold mark, no navy fill) so it sits cleanly
-  on both the ivory login screen and the navy sidebar. A navy-background image will
-  read as a navy tile on the ivory login.
-
-To use a different filename or format, change the `src` in `src/components/Logo.tsx`
-(the single source of truth for the asset).
+`logo2.png` and `seneschal-logo.png` are legacy shield assets retained for
+existing URLs. Changing those files does not affect the app logo.

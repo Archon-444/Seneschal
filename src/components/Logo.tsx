@@ -1,18 +1,26 @@
-import Image from "next/image";
-
-// Brand mark (the gold key-in-shield). Single source of truth for the logo asset:
-// to change it, replace `public/seneschal-logo.png`. A SQUARE, TRANSPARENT-background
-// PNG (≥256px) is recommended so the mark sits cleanly on both the ivory login screen
-// and the navy app sidebar. Sized by the caller via `className` (e.g. "h-20 w-20").
-export function Logo({ className, priority = false }: { className?: string; priority?: boolean }) {
+/** The Arch. Hide the mark from screen readers when the name is already visible. */
+export function Logo({
+  className,
+  reversed = false,
+  decorative = false,
+}: {
+  className?: string;
+  reversed?: boolean;
+  decorative?: boolean;
+}) {
   return (
-    <Image
-      src="/seneschal-logo.png"
-      alt="Seneschal"
-      width={512}
-      height={512}
-      priority={priority}
+    <svg
+      viewBox="0 0 100 100"
       className={className}
-    />
+      role={decorative ? undefined : "img"}
+      aria-label={decorative ? undefined : "Seneschal"}
+      aria-hidden={decorative || undefined}
+    >
+      <path
+        fill={reversed ? "#f8f7f5" : "#16263f"}
+        d="M8 92V46C8 23 25 15 50 3c25 12 42 20 42 43v46H74V47c0-13-7-19-24-28-17 9-24 15-24 28v45z"
+      />
+      <path fill={reversed ? "#dfbf82" : "#af8245"} d="M34 49l32-16v49L34 98z" />
+    </svg>
   );
 }
