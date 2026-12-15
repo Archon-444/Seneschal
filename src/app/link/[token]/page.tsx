@@ -336,9 +336,13 @@ export default async function ExternalLinkPage({
                 {approval.paymentMethod ? ` · ${approval.paymentMethod}` : ""}
               </span>
             </TermRow>
-            {approval.termMonths != null && (
+            {(approval.termMonths != null || approval.startDate || approval.endDate) && (
               <TermRow label={COPY.newTerm} lang={lang}>
-                {one(monthsLabel(approval.termMonths), lang)}
+                {[
+                  approval.termMonths != null ? one(monthsLabel(approval.termMonths), lang) : null,
+                  approval.startDate ? one(COPY.from(dates(approval.startDate)), lang) : null,
+                  approval.endDate ? one({ en: "until ", ar: "حتى " }, lang) + one(dates(approval.endDate), lang) : null,
+                ].filter(Boolean).join(" · ")}
               </TermRow>
             )}
           </dl>

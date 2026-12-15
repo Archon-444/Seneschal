@@ -228,3 +228,43 @@ dialog.mobile-nav-drawer::backdrop {
     scroll-behavior: auto !important;
   }
 }
+
+/* Arch is scoped to the operator workspace. Public links and personal
+   portals keep their own colours and semantic states. */
+.operator {
+  --color-desk: #f1f3f6;
+  --color-rule: #dee4ec;
+  --color-sheet-line: #cdd6e2;
+  --color-ink: var(--color-navy-900);
+  --color-ink-soft: #405471;
+  --color-ink-muted: #506073;
+  background-color: var(--color-desk);
+}
+.operator .nav-rail {
+  --color-desk: #233954;
+  --color-rule: #35475f;
+  --color-sheet-line: #35475f;
+  --color-ink: #fff;
+  --color-ink-soft: #f0f3f8;
+  --color-ink-muted: #c1cede;
+  background-color: var(--color-navy-900);
+}
+.nav-current {
+  background-color: var(--color-ink);
+  color: white;
+}
+.operator .nav-current {
+  background-color: #2a405d;
+  border-inline-start: 3px solid var(--color-gold-300);
+  padding-inline-start: calc(0.625rem - 3px);
+}
+.operator .nav-current svg {
+  color: var(--color-gold-300);
+}
+.operator .nav-rail :focus-visible {
+  outline-color: var(--color-gold-300);
+}
+.operator .record :is(select, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}

@@ -109,7 +109,7 @@ export function titleForEvidenceType(type: EvidenceType): string {
     case "FIELD_CORRECTED": return "Recorded field corrected";
     case "IMPORT_COMMITTED": return "Import committed to trusted records";
     case "IMPORT_ROLLED_BACK": return "Import rolled back";
-    case "REMINDER_SENT": return "Reminder sent";
+    case "REMINDER_SENT": return "Reminder recorded";
     case "MESSAGE_RECEIVED": return "Message received";
     case "WHATSAPP_DELIVERY_STATUS": return "WhatsApp delivery status recorded";
     case "TASK_ASSIGNED": return "Task assigned";
@@ -190,6 +190,19 @@ function offerVersion(payload: Record<string, Prisma.JsonValue>): string {
 
 function humanSummary(type: EvidenceType, payload: Record<string, Prisma.JsonValue>, title: string): string {
   switch (type) {
+    case "APPROVAL_REQUESTED":
+      return payload.approvalId ? `Owner sign-off requested for offer${offerVersion(payload)}.` : "Approval was requested.";
+    case "APPROVAL_GRANTED":
+    case "APPROVAL_REJECTED": {
+      const version = text(payload, "offerVersion");
+      return version ? `${title} for offer v${version}.` : `${title}.`;
+    }
+    case "REMINDER_SENT": {
+      if (typeof payload.emailsQueued !== "number") return "Reminder recorded. External delivery is unconfirmed.";
+      return payload.emailsQueued === 0
+        ? "Posted in the app. No immediate email was queued."
+        : `Posted in the app. Emails queued · ${payload.emailsQueued}. Delivery is unconfirmed.`;
+    }
     case "INDEX_CAPTURED": {
       const source = text(payload, "source") ?? text(payload, "indexSource") ?? "Source label unavailable";
       const amount = text(payload, "marketRentAvg");
@@ -274,7 +287,12 @@ export function presentEvidenceEvent(
       ? humanSummary(knownType, payload, title)
       : "A newer event type is present. Review the technical details; no meaning has been inferred.",
     occurredAt: event.createdAt,
-    actorLabel: context.actorLabel ?? `${event.actorType.toLowerCase().replace(/_/g, " ")} actor${event.actorId ? "" : " (identity unavailable)"}`,
+    // The stored link actor enum is shared. The approval event establishes
+    // the link's purpose, without establishing the identity of its holder.
+    actorLabel: event.actorType === "TENANT_LINK" && event.scopeType === "OFFER" &&
+      (event.type === "APPROVAL_GRANTED" || event.type === "APPROVAL_REJECTED")
+      ? "Owner sign-off link · identity unverified"
+      : context.actorLabel ?? `${event.actorType.toLowerCase().replace(/_/g, " ")} actor${event.actorId ? "" : " (identity unavailable)"}`,
     onBehalfOfLabel: event.onBehalfOfId ? (context.onBehalfOfLabel ?? "Related principal unavailable") : null,
     scopeLabel: context.scopeLabel ?? (context.unavailableRelatedRecord ? "Related record unavailable" : event.scopeType.replace(/_/g, " ").toLowerCase()),
     scopeHref: context.scopeHref ?? null,

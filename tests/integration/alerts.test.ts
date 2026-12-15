@@ -48,6 +48,7 @@ describe("alert ladders", () => {
       where: { workspaceId: W.workspaceId, type: "REMINDER_SENT" },
     });
     expect(evidence).toHaveLength(1);
+    expect(evidence[0].payload).toMatchObject({ feedItems: 1, emailsQueued: 0 });
     expect((evidence[0].payload as { rung: string }).rung).toBe("T-7");
 
     // One in-app feed item for the admin; no immediate email — the T-7 rung is

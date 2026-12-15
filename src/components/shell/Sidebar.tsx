@@ -30,8 +30,8 @@ export function Sidebar({
   const link = (item: { href: string; label: string; icon: IconKey }) => {
     const active = isActive(pathname, item.href);
     const Glyph = NAV_ICONS[item.icon];
-    const base = `flex items-center rounded px-2.5 text-[13px] transition-colors ${mobile ? "min-h-11 py-2" : "h-[30px]"}`;
-    const tone = active ? "bg-navy-800 font-medium text-white" : "text-navy-100 hover:bg-navy-800 hover:text-white";
+    const base = `flex items-center rounded px-2.5 text-[13px] transition-colors ${mobile ? "min-h-11 py-2" : "h-9"}`;
+    const tone = active ? "nav-current font-medium" : "text-ink-soft hover:bg-desk hover:text-ink";
     return (
       <Link
         key={item.href}
@@ -54,8 +54,8 @@ export function Sidebar({
   const consoleBlock = isStaff && (
     // The platform console is a context-switch OUT of the workspace, not a feature: a divider
     // above it and its own "Platform" heading mark it as leaving the workspace plane.
-    <div className="mt-auto border-t border-navy-800 px-2 pt-2 pb-1">
-      {!collapsed && <div className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-navy-300">Platform</div>}
+    <div className="mt-auto border-t border-rule px-2 pt-2 pb-1">
+      {!collapsed && <div className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-ink-muted">Platform</div>}
       {link({ href: "/admin", label: "Platform console", icon: "staff" })}
     </div>
   );
@@ -63,7 +63,7 @@ export function Sidebar({
   if (!zoned) {
     return (
       <nav className="flex flex-1 flex-col px-2 py-3">
-        <div className="space-y-px">{nav.map((item) => link(item))}</div>
+        <div className="space-y-0.5">{nav.map((item) => link(item))}</div>
         {consoleBlock}
       </nav>
     );
@@ -78,14 +78,14 @@ export function Sidebar({
 
   const header = (label: string) =>
     collapsed ? (
-      <div className="mx-1 my-2 border-t border-navy-800" />
+      <div className="mx-1 my-2 border-t border-rule" />
     ) : (
-      <div className="px-2.5 pt-3.5 pb-1 text-[11px] font-medium text-navy-300">{label}</div>
+      <div className="px-2.5 pb-1.5 pt-3 font-slab text-[15px] font-semibold text-ink">{label}</div>
     );
 
   return (
     <nav className="flex flex-1 flex-col px-2 py-2">
-      <div className="space-y-px">
+      <div className="space-y-0.5">
         {primary.length > 0 && header("Work")}
         {primary.map((item) => link(item))}
 
@@ -99,8 +99,8 @@ export function Sidebar({
                 type="button"
                 onClick={() => setMoreOpen((v) => !v)}
                 aria-expanded={showSecondary}
-                className={`flex w-full items-center gap-2.5 rounded px-2.5 text-[13px] text-navy-100 transition-colors hover:bg-navy-800 hover:text-white ${
-                  mobile ? "min-h-11 py-2" : "h-[30px]"
+                className={`flex w-full items-center gap-2.5 rounded px-2.5 text-[13px] text-ink-soft transition-colors hover:bg-desk hover:text-ink ${
+                  mobile ? "min-h-11 py-2" : "h-9"
                 }`}
               >
                 <ChevronDownIcon className={`shrink-0 transition-transform ${showSecondary ? "" : "-rotate-90"}`} />
@@ -113,6 +113,9 @@ export function Sidebar({
         {manage.length > 0 && header("Manage")}
         {manage.map((item) => link(item))}
       </div>
+      {!mobile && !collapsed && (
+        <div aria-hidden className="mt-auto max-h-40 flex-1 bg-[url('/arch-skyline.svg')] bg-contain bg-bottom bg-no-repeat" />
+      )}
       {consoleBlock}
     </nav>
   );

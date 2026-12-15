@@ -1,12 +1,26 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import Link from "next/link";
 import { inputClass } from "@/components/ui";
 import { requestResetAction, type ResetRequestState } from "../actions";
 
 export function ForgotForm() {
-  const [state, formAction, pending] = useActionState<ResetRequestState, FormData>(requestResetAction, null);
+  const [email, setEmail] = useState("");
+  // A dropped response can mean the server already queued the message.
+  // Keep the address for a deliberate retry instead of resubmitting automatically.
+  const [state, formAction, pending] = useActionState<ResetRequestState, FormData>(
+    async (previous, formData) => {
+      try {
+        return await requestResetAction(previous, formData);
+      } catch {
+        return {
+          error: "We couldn’t confirm your request. Check your inbox and spam folder. If no email arrives after a minute, reload this page and try again.",
+        };
+      }
+    },
+    null,
+  );
 
   return (
     <form action={formAction} className="rounded border border-ivory-300 bg-white p-6">
@@ -19,6 +33,8 @@ export function ForgotForm() {
       <input
         id="reset-email"
         name="email"
+        value={email}
+        onChange={(event) => setEmail(event.target.value)}
         type="email"
         required
         autoFocus

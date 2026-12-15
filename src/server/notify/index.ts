@@ -1,6 +1,6 @@
 import type { Channel, NotificationCategory, Prisma, ScopeType } from "@prisma/client";
 import { prisma } from "../db";
-import { enqueue } from "../outbox";
+import { enqueue, PermanentOutboxError } from "../outbox";
 import { whatsappConfigured } from "./whatsapp";
 import { hasActiveMessagingConsent } from "../services/consent";
 import { isSensitiveTemplate, redactedBodyFor } from "./categories";
@@ -29,6 +29,14 @@ export interface NotifyInput {
 }
 
 export async function notify(input: NotifyInput, db: Prisma.TransactionClient = prisma) {
+  const isInApp = input.channel === "INAPP";
+  // A standalone notification and its job must commit together. Respect outer
+  // transactions already managing a larger workflow.
+  if (!isInApp && db === prisma) return prisma.$transaction((tx) => createMessage(input, tx));
+  return createMessage(input, db);
+}
+
+async function createMessage(input: NotifyInput, db: Prisma.TransactionClient) {
   const isInApp = input.channel === "INAPP";
   const sensitive = isSensitiveTemplate(input.templateCode);
   // A sensitive body is a secret (a password-reset URL, or a secure-link token) — it must never become an in-app feed item, the very
@@ -96,7 +104,8 @@ export async function deliverNotification(
 ): Promise<void> {
   const messageId = payload.messageId as string;
   const message = await prisma.notificationMessage.findUnique({ where: { id: messageId } });
-  if (!message || message.status !== "QUEUED") return; // idempotent
+  if (!message || message.status === "FAILED") throw new PermanentOutboxError("Missing or failed notification");
+  if (message.status !== "QUEUED") return; // provider acceptance already recorded
 
   // Sensitive templates carry their live body on the outbox payload, never on the message row
   // (bodyRef holds only a redacted placeholder). Resolve it here and fail closed if it is absent —
@@ -106,12 +115,8 @@ export async function deliverNotification(
   // message is then SENT so the QUEUED guard above prevents any re-entry here.
   const sensitive = isSensitiveTemplate(message.templateCode);
   const body = sensitive ? (payload.body as string | undefined) : (message.bodyRef ?? "");
-  if (sensitive && (body === undefined || body === null)) {
-    console.error(
-      `[notify] sensitive ${message.templateCode} message ${messageId} has no deliverable body; marking FAILED`,
-    );
-    await prisma.notificationMessage.update({ where: { id: messageId }, data: { status: "FAILED" } });
-    return;
+  if (sensitive && (typeof body !== "string" || !body.trim())) {
+    throw new PermanentOutboxError("Missing sensitive notification body");
   }
 
   // Resolve both addresses once — we may need email and/or phone.
@@ -140,10 +145,7 @@ export async function deliverNotification(
 
   // Address for the resolved channel. WhatsApp implies a phone (gated above).
   const to = channel === "WHATSAPP" ? phone : email;
-  if (!to) {
-    await prisma.notificationMessage.update({ where: { id: messageId }, data: { status: "FAILED" } });
-    return;
-  }
+  if (!to) throw new PermanentOutboxError("Missing notification address");
 
   // Gate 3: the log must record the channel actually used, never claim EMAIL on a WhatsApp send.
   if (channel !== message.channel) {
@@ -151,24 +153,16 @@ export async function deliverNotification(
   }
 
   const adapter = await adapterFor(channel);
-  try {
-    const { providerRef } = await adapter.send({
-      to,
-      subject: message.subject,
-      body: body ?? "",
-      idempotencyKey: ctx?.idempotencyKey ?? null,
-    });
-    await prisma.notificationMessage.update({
-      where: { id: messageId },
-      data: { status: "SENT", providerRef },
-    });
-  } catch (err) {
-    await prisma.notificationMessage.update({
-      where: { id: messageId },
-      data: { status: "FAILED" },
-    });
-    throw err;
-  }
+  const { providerRef } = await adapter.send({
+    to,
+    subject: message.subject,
+    body: body ?? "",
+    idempotencyKey: ctx?.idempotencyKey ?? null,
+  });
+  await prisma.notificationMessage.updateMany({
+    where: { id: messageId, status: "QUEUED" },
+    data: { status: "SENT", providerRef },
+  });
 }
 
 async function adapterFor(channel: Channel): Promise<ProviderAdapter> {
@@ -180,5 +174,5 @@ async function adapterFor(channel: Channel): Promise<ProviderAdapter> {
     const { whatsappAdapter } = await import("./whatsapp");
     return whatsappAdapter();
   }
-  throw new Error(`No adapter for channel ${channel}`);
+  throw new PermanentOutboxError(`No adapter for channel ${channel}`);
 }

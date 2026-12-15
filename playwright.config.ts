@@ -19,7 +19,7 @@ export default defineConfig({
     toHaveScreenshot: { animations: "disabled", maxDiffPixelRatio: 0.01 },
   },
   reporter: ci
-    ? [["list"], ["html", { outputFolder: "playwright-report", open: "never" }]]
+    ? [["list"], ["github"], ["html", { outputFolder: "playwright-report", open: "never" }]]
     : [["line"], ["html", { outputFolder: "playwright-report", open: "never" }]],
   outputDir: "test-results",
   use: {

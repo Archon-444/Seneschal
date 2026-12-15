@@ -6,7 +6,8 @@ import { getEvidenceTimeline } from "./evidenceReadModel";
 import { getRenewalRisk, type RenewalRisk } from "./renewals";
 import type { RenewalNextActionCode } from "./renewalNextAction";
 import { todayInDubai } from "../calculators/dates";
-import { buildLifeline, gateState, type LifelineStepInput } from "./lifeline";
+import { buildLifeline, type LifelineStepInput } from "./lifeline";
+import { successorDates } from "./renewalTerms";
 import { buildExhibitBundle } from "./exhibits";
 
 export type RenewalTaskCode =
@@ -71,6 +72,7 @@ const ACTION_TASK: Partial<Record<RenewalNextActionCode, RenewalTaskCode>> = {
   PREPARE_TERMS: "PROPOSE_TERMS",
   SEND_OFFER: "SEND_TERMS",
   AWAIT_TENANT: "RECORD_RESPONSE",
+  REVIEW_DELIVERY: "SEND_TERMS",
   REVIEW_COUNTER: "RECORD_RESPONSE",
   COMPLETE_RENEWAL: "COMPLETE_RENEWAL",
   REVIEW_COMPLETED_CASE: "REVIEW_EVIDENCE",
@@ -83,7 +85,7 @@ export function deriveRenewalTaskPath(facts: RenewalTaskFacts): RenewalWorkspace
   const tenantResponse = facts.offers.some(
     (offer) => offer.party === "TENANT" || offer.status === "ACCEPTED",
   );
-  const termsDelivered = facts.offers.some((offer) => offer.sentToTenant) || tenantResponse;
+  const linkRecorded = facts.offers.some((offer) => offer.sentToTenant) || tenantResponse;
   const accepted = facts.offers.some((offer) => offer.status === "ACCEPTED");
   const noticeServed = facts.notice?.status === "SERVED";
   const pendingServiceEvidence = facts.notice?.status === "SERVICE_RECORDED_PENDING_EVIDENCE";
@@ -96,7 +98,7 @@ export function deriveRenewalTaskPath(facts: RenewalTaskFacts): RenewalWorkspace
     SERVE_NOTICE: noticeServed,
     PROVE_SERVICE: noticeServed,
     PROPOSE_TERMS: landlordOffer || tenantResponse,
-    SEND_TERMS: termsDelivered,
+    SEND_TERMS: linkRecorded && facts.nextActionCode !== "REVIEW_DELIVERY",
     RECORD_RESPONSE: tenantResponse,
     COMPLETE_RENEWAL: facts.renewedAt != null,
     REVIEW_EVIDENCE: false,
@@ -125,15 +127,15 @@ export function deriveRenewalTaskPath(facts: RenewalTaskFacts): RenewalWorkspace
       ? "Versioned renewal terms are retained in the case record."
       : "Prepare terms only after the notice position is recorded.",
     SEND_TERMS: completed.SEND_TERMS
-      ? "Tenant delivery or a tenant response is recorded."
-      : "No tenant delivery link is recorded for the current landlord proposal.",
+      ? "A tenant link or a tenant response is recorded."
+      : "Review the tenant link and email status for the current proposal.",
     RECORD_RESPONSE: completed.RECORD_RESPONSE
       ? facts.nextActionCode === "REVIEW_COUNTER"
         ? "A tenant counter is recorded and requires a fiduciary decision."
         : "A tenant counter or accepted agreement is retained in the offer history."
       : facts.nextActionCode === "AWAIT_TENANT"
-        ? "The current proposal is with the tenant; no operator mutation is required yet."
-        : "This becomes available after the current terms are delivered.",
+        ? "A tenant link is on file. The response is still pending."
+        : "This becomes available after a tenant link is created.",
     COMPLETE_RENEWAL: completed.COMPLETE_RENEWAL
       ? "The successor tenancy and renewal completion record are available."
       : accepted
@@ -150,7 +152,7 @@ export function deriveRenewalTaskPath(facts: RenewalTaskFacts): RenewalWorkspace
     PROVE_SERVICE: "Requires recorded notice service.",
     PROPOSE_TERMS: "Requires a recorded notice position.",
     SEND_TERMS: "Requires current landlord terms.",
-    RECORD_RESPONSE: "Requires terms delivered to the tenant.",
+    RECORD_RESPONSE: "Requires a tenant link or a recorded response.",
     COMPLETE_RENEWAL: "Requires persisted accepted/agreed terms.",
     REVIEW_EVIDENCE: "Available as the case record accumulates.",
   };
@@ -235,9 +237,9 @@ export async function getRenewalWorkspace(ctx: AuthzContext, tenancyId: string) 
   if (!receipts.SERVE_NOTICE && risk.currentNotice?.servedAt) {
     receipts.SERVE_NOTICE = { label: "Notice served with proof", at: risk.currentNotice.servedAt };
   }
-  const deliveredOffer = [...risk.offers].reverse().find((offer) => offer.sentToTenantAt);
-  if (!receipts.SEND_TERMS && deliveredOffer?.sentToTenantAt) {
-    receipts.SEND_TERMS = { label: `Offer v${deliveredOffer.version} sent to tenant`, at: deliveredOffer.sentToTenantAt };
+  const linkedOffer = [...risk.offers].reverse().find((offer) => offer.sentToTenantAt);
+  if (!receipts.SEND_TERMS && linkedOffer?.sentToTenantAt) {
+    receipts.SEND_TERMS = { label: `Offer v${linkedOffer.version} · tenant link created`, at: linkedOffer.sentToTenantAt };
   }
 
   const successorId = risk.renewalCase?.renewedTenancyId ?? null;
@@ -274,6 +276,7 @@ export async function getRenewalWorkspace(ctx: AuthzContext, tenancyId: string) 
     payments,
     gateAt: risk.noticeGateAt,
     noticeServedAt: risk.currentNotice?.status === "SERVED" ? risk.currentNotice.servedAt : null,
+    renewedAt: successor?.createdAt,
     steps: lifelineSteps(risk, events, successor),
     next: nextTerm(risk, successor),
   });
@@ -283,7 +286,7 @@ export async function getRenewalWorkspace(ctx: AuthzContext, tenancyId: string) 
     payments,
     index: risk.latestIndex,
     notice: risk.currentNotice,
-    gate: gateState({ today, gateAt: risk.noticeGateAt, noticeServedAt: risk.currentNotice?.status === "SERVED" ? risk.currentNotice.servedAt : null }),
+    gate: lifeline.gate.state,
     offers: risk.offers,
     successor,
   });
@@ -348,7 +351,7 @@ export function lifelineSteps(
   }
   for (const offer of risk.offers) {
     if (offer.party === "LANDLORD" && offer.sentToTenantAt) {
-      steps.push({ key: `offer-${offer.id}`, label: `Offer v${offer.version} sent`, at: offer.sentToTenantAt, done: true });
+      steps.push({ key: `offer-${offer.id}`, label: `Offer v${offer.version} link created`, at: offer.sentToTenantAt, done: true });
     }
     if (offer.party === "TENANT") {
       steps.push({ key: `counter-${offer.id}`, label: `Tenant countered, v${offer.version}`, at: offer.createdAt, amount: offer.annualRent, done: true });
@@ -372,11 +375,10 @@ function nextTerm(
   if (successor) {
     return { start: successor.startDate, end: successor.endDate, annualRent: Number(successor.annualRent), agreed: true };
   }
-  const accepted = risk.offers.find((offer) => offer.status === "ACCEPTED");
+  const accepted = risk.offers.find((offer) => offer.id === risk.renewalCase?.decidedOfferId && offer.status === "ACCEPTED");
   const offered = [...risk.offers].reverse().find((offer) => offer.party === "LANDLORD" && offer.sentToTenantAt && offer.status === "SENT");
   const terms = accepted ?? offered;
   if (!terms) return null;
-  const start = new Date(risk.tenancy.endDate.getTime() + 86_400_000);
-  const end = new Date(Date.UTC(start.getUTCFullYear() + 1, start.getUTCMonth(), start.getUTCDate()) - 86_400_000);
+  const { startDate: start, endDate: end } = successorDates(new Date(risk.tenancy.endDate.getTime() + 86_400_000), terms);
   return { start, end, annualRent: terms.annualRent, agreed: Boolean(accepted) };
 }

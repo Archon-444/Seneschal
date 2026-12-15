@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
+import { renewalApprovalRequired, setRenewalApprovalRequired } from "@/server/services/workspace";
+import { addMember, makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
 import * as clients from "@/server/services/clients";
 import * as contacts from "@/server/services/contacts";
 import * as properties from "@/server/services/properties";
@@ -9,15 +10,18 @@ import {
   decideApprovalViaLink,
   getApprovalForLink,
   offerApprovalSnapshot,
+  ownerSignOffStatus,
   requestOwnerApproval,
 } from "@/server/services/approvals";
 import { createSecureLink, validateLinkToken } from "@/server/services/secureLinks";
+import { loadDesk } from "@/server/services/desk";
+import { serveRenewalNotice } from "@/server/services/notice";
 import { AuthzError } from "@/server/authz";
 import { hashToken, sha256Hex } from "@/server/crypto";
 import { APPROVAL_COMMENT_MAX } from "@/lib/approvalLimits";
 
 // Absentee-owner APPROVAL link: a recorded sign-off on an offer's exact terms,
-// not a workflow gate. Consume-first (H4), guarded claim (F2), token never stored.
+// optional in the default workspace. Consume-first (H4), guarded claim (F2), token never stored.
 
 let W: TestActor;
 let tenancyId: string;
@@ -280,4 +284,152 @@ describe("absentee-owner APPROVAL link", () => {
     expect(decided.approvalId).toBe(second.approvalId);
     expect((await prisma.approval.findUniqueOrThrow({ where: { id: second.approvalId } })).decision).toBe("APPROVED");
   });
+});
+
+describe("owner authority and exact terms", () => {
+  it("declines unrelated contacts, even another owner in this workspace", async () => {
+    const { offer } = await openCaseAndOffer();
+    const other = await contacts.createContact(W.ctx, { kind: "OWNER", name: "Other" });
+    await expect(requestOwnerApproval(W.ctx, { offerId: offer.id, contactId: other.id })).rejects.toMatchObject({ status: 422 });
+    expect(await prisma.approval.count()).toBe(0);
+  });
+
+  it.each(["rent", "start", "end", "owner", "version"])("rejects stale links after a change of %s", async (change) => {
+    const { offer, rc } = await openCaseAndOffer();
+    const { url, approvalId } = await requestOwnerApproval(W.ctx, { offerId: offer.id, contactId: ownerId });
+    const token = url.split("/link/")[1]!;
+    const link = await prisma.secureLink.findUniqueOrThrow({ where: { tokenHash: hashToken(token) } });
+    expect(await ownerSignOffStatus(W.ctx, offer.id)).toBe("Pending");
+    if (change === "owner") {
+      const other = await contacts.createContact(W.ctx, { kind: "OWNER", name: "New owner" });
+      await prisma.tenancy.update({ where: { id: tenancyId }, data: { landlordContactId: other.id } });
+    } else if (change === "version") {
+      await renewals.proposeOffer(W.ctx, {
+        renewalCaseId: rc.id, party: "LANDLORD", annualRent: 84_000, paymentSchedule: "4 cheques",
+      });
+    } else {
+      const data = change === "rent" ? { annualRent: 86_000 }
+        : change === "start" ? { proposedStartDate: new Date("2027-01-01") }
+        : { proposedEndDate: new Date("2027-12-31") };
+      await prisma.offer.update({ where: { id: offer.id }, data });
+    }
+    expect(await getApprovalForLink(link)).toBeNull();
+    await expect(decideApprovalViaLink(token, "APPROVED")).rejects.toMatchObject({ status: 400 });
+    expect((await prisma.approval.findUniqueOrThrow({ where: { id: approvalId } })).decision).toBeNull();
+    expect((await prisma.secureLink.findUniqueOrThrow({ where: { id: link.id } })).useCount).toBe(0);
+    expect(await ownerSignOffStatus(W.ctx, offer.id)).toBe(change === "version" ? "Unavailable" : "Out of date");
+  });
+
+  it("preserves historical evidence without carrying approval to changed terms", async () => {
+    const { offer } = await openCaseAndOffer();
+    const { url } = await requestOwnerApproval(W.ctx, { offerId: offer.id, contactId: ownerId });
+    await decideApprovalViaLink(url.split("/link/")[1]!, "APPROVED");
+    expect(await ownerSignOffStatus(W.ctx, offer.id)).toBe("Approved");
+    await prisma.offer.update({ where: { id: offer.id }, data: { paymentSchedule: "2 cheques" } });
+    expect(await ownerSignOffStatus(W.ctx, offer.id)).toBe("Out of date");
+    expect(await prisma.evidenceEvent.count({ where: { type: "APPROVAL_GRANTED", scopeId: offer.id } })).toBe(1);
+  });
+
+  it("serialises concurrent requests and honours only the live link", async () => {
+    const { offer } = await openCaseAndOffer();
+    const requests = await Promise.all([1, 2].map(() => requestOwnerApproval(W.ctx, { offerId: offer.id, contactId: ownerId })));
+    const links = await prisma.secureLink.findMany({ where: { scopeId: offer.id, purpose: "APPROVAL" } });
+    expect(links.filter((link) => !link.revokedAt)).toHaveLength(1);
+    expect(await prisma.approval.count({ where: { subjectId: offer.id, decidedAt: null } })).toBe(1);
+    const active = links.find((link) => !link.revokedAt)!;
+    const current = requests.find((r) => hashToken(r.url.split("/link/")[1]!) === active.tokenHash)!;
+    expect((await getApprovalForLink(active))?.approvalId).toBe(current.approvalId);
+    const unrelated = await createSecureLink(W.ctx, { purpose: "APPROVAL", scopeType: "OFFER", scopeId: offer.id, contactId: ownerId });
+    await expect(decideApprovalViaLink(unrelated.url.split("/link/")[1]!, "REJECTED")).rejects.toMatchObject({ status: 400 });
+    expect((await decideApprovalViaLink(current.url.split("/link/")[1]!, "APPROVED")).approvalId).toBe(current.approvalId);
+  });
+});
+
+describe("workspace renewal approval rule", () => {
+  it("defaults off, controls configuration by capability and audits changes per workspace", async () => {
+    const admin = await addMember(W.workspaceId, "ORG_ADMIN");
+    expect(await renewalApprovalRequired(W.ctx)).toBe(false);
+    await expect(setRenewalApprovalRequired(W.ctx, true)).rejects.toThrow(/lacks/);
+    await setRenewalApprovalRequired(admin.ctx, true);
+    await setRenewalApprovalRequired(admin.ctx, true);
+    expect(await renewalApprovalRequired(W.ctx)).toBe(true);
+    expect(await renewalApprovalRequired((await makeWorkspace("Other office")).ctx)).toBe(false);
+    await setRenewalApprovalRequired(admin.ctx, false);
+    expect(await renewalApprovalRequired(W.ctx)).toBe(false);
+    const changes = await prisma.auditEvent.findMany({
+      where: { workspaceId: W.workspaceId, objectType: "Workspace", actorId: admin.ctx.userId },
+    });
+    expect(changes.map((e) => e.verb).sort()).toEqual(["workspace.allow_optional_renewal_approval", "workspace.require_renewal_approval"]);
+  });
+
+  it("keeps drafting open and rolls back delivery for missing, pending, rejected or stale approval", async () => {
+    await setRenewalApprovalRequired((await addMember(W.workspaceId, "WORKSPACE_ADMIN")).ctx, true);
+    const { offer } = await openCaseAndOffer();
+    const send = () => renewals.sendOfferToTenant(W.ctx, offer.id);
+    const request = () => requestOwnerApproval(W.ctx, { offerId: offer.id, contactId: ownerId });
+    await expect(send()).rejects.toThrow(/Owner sign-off/);
+    const first = await request();
+    await expect(send()).rejects.toThrow(/Owner sign-off/);
+    await decideApprovalViaLink(first.url.split("/link/")[1]!, "REJECTED");
+    await expect(send()).rejects.toThrow(/Owner sign-off/);
+    await decideApprovalViaLink((await request()).url.split("/link/")[1]!, "APPROVED");
+    await prisma.offer.update({ where: { id: offer.id }, data: { paymentSchedule: "2 cheques" } });
+    await expect(send()).rejects.toThrow(/Owner sign-off/);
+    expect(await prisma.secureLink.count({ where: { scopeId: offer.id, purpose: "TENANT_OFFER" } })).toBe(0);
+    expect(await prisma.notificationMessage.count({ where: { relatedId: offer.id } })).toBe(0);
+    await decideApprovalViaLink((await request()).url.split("/link/")[1]!, "APPROVED");
+    await expect(send()).resolves.toHaveProperty("url");
+  });
+
+  it("requires the counter's own approval and rechecks it before creating a successor", async () => {
+    const { rc, offer } = await openCaseAndOffer();
+    const approve = async (offerId: string) => {
+      const request = await requestOwnerApproval(W.ctx, { offerId, contactId: ownerId });
+      await decideApprovalViaLink(request.url.split("/link/")[1]!, "APPROVED");
+    };
+    await approve(offer.id);
+    const counter = await renewals.proposeOffer(W.ctx, {
+      renewalCaseId: rc.id, party: "TENANT", annualRent: 84_000, paymentSchedule: "2 cheques",
+    });
+    await setRenewalApprovalRequired((await addMember(W.workspaceId, "ORG_ADMIN")).ctx, true);
+    await expect(renewals.acceptOffer(W.ctx, counter.id)).rejects.toThrow(/Owner sign-off/);
+    await approve(counter.id);
+    await renewals.acceptOffer(W.ctx, counter.id);
+    const mint = () => renewals.mintRenewedTenancy(W.ctx, {
+      renewalCaseId: rc.id, acceptedOfferId: counter.id, startDate: new Date("2027-01-01"),
+      endDate: new Date("2027-12-31"), chequeCount: 2,
+    });
+    const newer = await requestOwnerApproval(W.ctx, { offerId: counter.id, contactId: ownerId });
+    await expect(mint()).rejects.toThrow(/Owner sign-off/);
+    expect(await prisma.tenancy.count({ where: { renewsFromTenancyId: tenancyId } })).toBe(0);
+    await decideApprovalViaLink(newer.url.split("/link/")[1]!, "APPROVED");
+    await expect(mint()).resolves.toMatchObject({ renewsFromTenancyId: tenancyId });
+  });
+});
+
+it("shows the same approval step on the Desk and in the case until the accepted version is approved", async () => {
+  await renewals.captureRentIndex(W.ctx, {
+    tenancyId, marketRentAvg: 100_000, indexSource: "SMART_RENTAL_INDEX_2025",
+    sourceRef: { reference: "Test source" },
+  });
+  const rc = await renewals.openRenewalCase(W.ctx, tenancyId);
+  await serveRenewalNotice(W.ctx, { renewalCaseId: rc.id, serviceMethod: "EMAIL", serviceRef: "test receipt" });
+  const offer = await renewals.proposeOffer(W.ctx, {
+    renewalCaseId: rc.id, party: "LANDLORD", annualRent: 84_000, paymentSchedule: "4 cheques",
+  });
+  await renewals.acceptOffer(W.ctx, offer.id);
+  const ready = () => renewals.listRenewalPipeline(W.ctx, { view: "ready-to-complete" });
+  expect(await ready()).toHaveLength(1);
+  await setRenewalApprovalRequired((await addMember(W.workspaceId, "ORG_ADMIN")).ctx, true);
+  expect(await ready()).toHaveLength(0);
+  const action = (await renewals.getRenewalRisk(W.ctx, tenancyId)).nextAction;
+  expect(action).toMatchObject({ label: "Review owner sign-off", approvalBlocked: true });
+  expect((await loadDesk(W.ctx)).desk.team.find((e) => e.key === `renewal:${tenancyId}`)).toMatchObject({
+    label: action.label, href: action.href,
+  });
+  const request = await requestOwnerApproval(W.ctx, { offerId: offer.id, contactId: ownerId });
+  await decideApprovalViaLink(request.url.split("/link/")[1]!, "APPROVED");
+  expect((await ready())[0]?.nextAction.label).toBe("Complete renewal");
+  await prisma.offer.update({ where: { id: offer.id }, data: { paymentSchedule: "2 cheques" } });
+  expect(await ready()).toHaveLength(0);
 });

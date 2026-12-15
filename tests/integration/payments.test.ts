@@ -1,3 +1,4 @@
+import { regenerateDeadlinesForTenancy } from "@/server/services/deadlines";
 import { beforeEach, describe, expect, it } from "vitest";
 import { makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
 import * as properties from "@/server/services/properties";
@@ -87,6 +88,29 @@ describe("state machine (T4.2)", () => {
     const final = await prisma.paymentItem.findUnique({ where: { id: item.id } });
     expect(final!.status).toBe("CLEARED");
     expect(final!.confirmedById).toBe(W.ctx.userId);
+  });
+
+  it("retires only cleared and cancelled cheque deadlines, even after regeneration", async () => {
+    const items = await payments.setPaymentSchedule(W.ctx, tenancyId, [1, 2, 3].map((seq) => ({
+      seq, dueDate: new Date("2026-03-16"), amount: 24000,
+    })));
+    for (const item of items.slice(0, 2)) {
+      await payments.transitionPayment(W.ctx, item.id, "RECEIVED");
+      await payments.transitionPayment(W.ctx, item.id, "DEPOSITED");
+    }
+    await payments.transitionPayment(W.ctx, items[0].id, "CLEARED");
+    await payments.transitionPayment(W.ctx, items[1].id, "BOUNCED");
+    await payments.transitionPayment(W.ctx, items[2].id, "CANCELLED");
+    const statuses = async () => Promise.all(items.map(async (item) => {
+      const rows = await prisma.deadline.findMany({
+        where: { tenancyId, kind: "CHEQUE_DUE", computedFrom: { path: ["discriminator"], equals: item.id } },
+      });
+      return rows.map((row) => row.status);
+    }));
+    const expected = [["DONE"], ["OPEN"], ["CANCELLED"]];
+    expect(await statuses()).toEqual(expected);
+    await regenerateDeadlinesForTenancy(tenancyId);
+    expect(await statuses()).toEqual(expected);
   });
 
   it("rejects invalid transitions", async () => {

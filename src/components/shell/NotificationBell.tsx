@@ -121,13 +121,13 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
     <Dropdown
       label={`Notifications${unread ? `, ${unread} unread` : ""}`}
       align="right"
-      buttonClassName="relative grid h-8 w-8 place-items-center rounded text-navy-700 hover:bg-ivory-100 hover:text-navy-900"
-      panelClassName="w-80 overflow-hidden rounded border border-line bg-white shadow-md"
+      buttonClassName="relative grid h-8 w-8 place-items-center rounded text-ink-soft hover:bg-desk hover:text-ink"
+      panelClassName="w-80 overflow-hidden rounded border border-sheet-line bg-white shadow-md"
       button={
         <>
           <BellIcon />
           {unread > 0 && (
-            <span className="figure absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-claret-500 px-1 text-[10px] font-semibold text-white">
+            <span className="figure absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-gap px-1 text-[10px] font-semibold text-white">
               {unread > 9 ? "9+" : unread}
             </span>
           )}
@@ -169,13 +169,13 @@ function BellPanel({
 
   return (
     <div>
-      <div className="flex items-center justify-between border-b border-line px-3 py-2">
-        <span className="text-[13px] font-semibold text-navy-900">Notifications</span>
+      <div className="flex items-center justify-between border-b border-sheet-line px-3 py-2">
+        <span className="text-[13px] font-semibold text-ink">Notifications</span>
         {unread > 0 && (
           <button
             type="button"
             onClick={onMarkAll}
-            className="flex items-center gap-1 text-xs text-navy-500 hover:text-navy-900"
+            className="flex items-center gap-1 text-xs text-ink-soft hover:text-ink"
           >
             <CheckAllIcon width={14} height={14} /> Mark all read
           </button>
@@ -183,31 +183,31 @@ function BellPanel({
       </div>
       <div className="max-h-80 overflow-y-auto">
         {items === null ? (
-          <p className="px-3 py-6 text-center text-sm text-muted">Loading…</p>
+          <p className="px-3 py-6 text-center text-sm text-ink-muted">Loading…</p>
         ) : items.length === 0 ? (
-          <p className="px-3 py-6 text-center text-sm text-muted">You&apos;re all caught up.</p>
+          <p className="px-3 py-6 text-center text-sm text-ink-muted">You&apos;re all caught up.</p>
         ) : (
           items.map((it) => {
             const href = notificationHref(it);
             const tone = it.readAt
               ? "border-l-transparent"
               : it.urgent
-                ? "border-l-claret-500 bg-claret-500/[0.04]"
-                : "border-l-navy-900 bg-navy-50/60";
-            const cls = `group flex w-full items-center gap-2 border-b border-l-2 border-line/60 px-3 py-2 text-left hover:bg-ivory-100 ${tone}`;
+                ? "border-l-claret-500 bg-gap/[0.04]"
+                : "border-l-navy-900 bg-desk/60";
+            const cls = `group flex w-full items-center gap-2 border-b border-l-2 border-sheet-line/60 px-3 py-2 text-left hover:bg-desk ${tone}`;
             const inner = (
               <>
                 <span className="min-w-0 flex-1">
-                  <span className={`block truncate text-sm ${it.readAt ? "text-muted" : "text-navy-900"}`}>
+                  <span className={`block truncate text-sm ${it.readAt ? "text-ink-muted" : "text-ink"}`}>
                     {it.subject ?? "Notification"}
                   </span>
-                  <span className="figure block text-[11px] text-muted">{shortDate(it.createdAt)}</span>
+                  <span className="figure block text-[11px] text-ink-muted">{shortDate(it.createdAt)}</span>
                 </span>
                 {href && (
                   <ChevronDownIcon
                     width={14}
                     height={14}
-                    className="shrink-0 -rotate-90 text-muted transition-colors group-hover:text-navy-700"
+                    className="shrink-0 -rotate-90 text-ink-muted transition-colors group-hover:text-ink-soft"
                   />
                 )}
               </>
@@ -237,7 +237,7 @@ function BellPanel({
       </div>
       <Link
         href="/notifications"
-        className="block border-t border-line px-3 py-2 text-center text-sm text-navy-500 hover:bg-ivory-100 hover:text-navy-900"
+        className="block border-t border-sheet-line px-3 py-2 text-center text-sm text-ink-soft hover:bg-desk hover:text-ink"
       >
         See all
       </Link>

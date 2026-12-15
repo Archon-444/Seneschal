@@ -1,3 +1,4 @@
+import { checkProviderResponse } from "./provider";
 import type { ProviderAdapter } from "./index";
 
 // Email provider adapter. EMAIL_PROVIDER=console logs (dev/test);
@@ -53,7 +54,7 @@ function resendAdapter(): ProviderAdapter {
           text: body,
         }),
       });
-      if (!res.ok) throw new Error(`Resend ${res.status}: ${await res.text()}`);
+      checkProviderResponse("Resend", res);
       const data = (await res.json()) as { id?: string };
       return { providerRef: data.id ?? null };
     },

@@ -1,3 +1,4 @@
+import { checkProviderResponse } from "./provider";
 import type { ProviderAdapter } from "./index";
 
 // WhatsApp provider adapter. Mirrors email.ts's console/resend split:
@@ -48,7 +49,7 @@ function metaAdapter(): ProviderAdapter {
         },
         body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error(`WhatsApp ${res.status}: ${await res.text()}`);
+      checkProviderResponse("WhatsApp", res);
       const data = (await res.json()) as { messages?: { id?: string }[] };
       return { providerRef: data.messages?.[0]?.id ?? null };
     },

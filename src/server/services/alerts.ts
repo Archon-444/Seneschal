@@ -3,6 +3,7 @@ import { recordNotification } from "../notify/record";
 import { workspaceOverseers } from "../notify/recipients";
 import { loadPreferenceMap } from "../notify/preferences";
 import { recordEvidence } from "../evidence";
+import { excludeSettledRenewals } from "./deadlines";
 import { resolveEffectiveIndex } from "./renewals";
 import { decree43 } from "../calculators/rent";
 import { daysBetween, formatDubaiDate, todayInDubai } from "../calculators/dates";
@@ -62,7 +63,7 @@ export async function runAlertLadders(workspaceId: string): Promise<number> {
       where: { workspaceId, status: "OPEN", kind: { in: ladder.kinds as never } },
       include: { tenancy: { include: { property: true } } },
     });
-    for (const deadline of deadlines) {
+    for (const deadline of await excludeSettledRenewals(workspaceId, deadlines)) {
       const daysOut = daysBetween(today, deadline.dueAt);
       // Permit-expiry deadlines carry no tenancy; resolve the property directly so the
       // reminder still names the unit and the evidence is property- (not tenancy-) scoped.
@@ -110,31 +111,35 @@ export async function runAlertLadders(workspaceId: string): Promise<number> {
           }
         }
 
-        await recordNotification({
-          workspaceId,
-          templateCode,
-          subject: `${deadline.kind.replace(/_/g, " ")} — ${where} — ${formatDubaiDate(deadline.dueAt)}${subjectSuffix}`,
-          body:
-            `Deadline reminder (${rung.code}).\n\n` +
-            `Kind: ${deadline.kind}\nProperty: ${where}\nDue: ${formatDubaiDate(deadline.dueAt)}\n\n` +
-            `Review before action. This is record-keeping assistance, not legal advice.` +
-            bodySuffix,
-          recipientUserIds: overseerIds,
-          // The final 72h rung is the can't-miss one — always email immediately.
-          urgent: rung.code === "72h-in-window",
-          relatedType: evScopeType,
-          relatedId: evScopeId,
-          prefs,
-        });
-        await recordEvidence({
-          workspaceId,
-          type: "REMINDER_SENT",
-          actorType: "SYSTEM",
-          scopeType: evScopeType,
-          scopeId: evScopeId,
-          tenancyId: deadline.tenancyId,
-          propertyId: deadline.propertyId,
-          payload: { deadlineId: deadline.id, rung: rung.code, template: templateCode },
+        // Keep the historical event code for idempotency. It records routing only.
+        await prisma.$transaction(async (tx) => {
+          const counts = await recordNotification({
+            db: tx,
+            workspaceId,
+            templateCode,
+            subject: `${deadline.kind.replace(/_/g, " ")} — ${where} — ${formatDubaiDate(deadline.dueAt)}${subjectSuffix}`,
+            body:
+              `Deadline reminder (${rung.code}).\n\n` +
+              `Kind: ${deadline.kind}\nProperty: ${where}\nDue: ${formatDubaiDate(deadline.dueAt)}\n\n` +
+              `Review before action. This is record-keeping assistance, not legal advice.` +
+              bodySuffix,
+            recipientUserIds: overseerIds,
+            // The final 72h rung is the can't-miss one — always email immediately.
+            urgent: rung.code === "72h-in-window",
+            relatedType: evScopeType,
+            relatedId: evScopeId,
+            prefs,
+          });
+          await recordEvidence({
+            workspaceId,
+            type: "REMINDER_SENT",
+            actorType: "SYSTEM",
+            scopeType: evScopeType,
+            scopeId: evScopeId,
+            tenancyId: deadline.tenancyId,
+            propertyId: deadline.propertyId,
+            payload: { deadlineId: deadline.id, rung: rung.code, template: templateCode, ...counts },
+          }, tx);
         });
         sent++;
       }

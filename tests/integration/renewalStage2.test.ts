@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import * as audit from "@/server/audit";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 import { makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
 import * as clients from "@/server/services/clients";
@@ -10,8 +11,16 @@ import {
   mintRenewedTenancy,
   openRenewalCase,
   proposeOffer,
+  sendOfferToTenant,
+  getRenewalRisk,
+  listRenewalPipeline,
 } from "@/server/services/renewals";
 import { approveNotice, prepareNotice, serveNoticeFormal, serveRenewalNotice } from "@/server/services/notice";
+import { todayInDubai } from "@/server/calculators/dates";
+import { createManualDeadline, listDeadlines, regenerateDeadlinesForTenancy } from "@/server/services/deadlines";
+import { runAlertLadders } from "@/server/services/alerts";
+import { setPaymentSchedule } from "@/server/services/payments";
+import { loadDesk } from "@/server/services/desk";
 import { evaluateRenewalRisk, evaluateWorkspaceRisk } from "@/server/services/risk";
 
 // PR6b — Stage-2 services. Provenance, single-event-per-transition discipline,
@@ -22,7 +31,7 @@ let tenancyId: string;
 let propertyId: string;
 
 function daysFromNow(n: number): Date {
-  const d = new Date();
+  const d = todayInDubai();
   d.setUTCDate(d.getUTCDate() + n);
   return d;
 }
@@ -160,6 +169,28 @@ describe("Notice 3-state flow — one evidence event per transition, timeline mo
   });
 });
 
+it("queues one email on competing send requests and returns failures to the operator", async () => {
+  await tenancies.updateTenancy(W.ctx, tenancyId, { endDate: daysFromNow(150) });
+  await captureRentIndex(W.ctx, {
+    tenancyId, marketRentAvg: 100000, indexSource: "SMART_RENTAL_INDEX_2025",
+    sourceRef: { reference: "index" }, capturedAt: new Date(),
+  });
+  const rc = await openRenewalCase(W.ctx, tenancyId);
+  await serveRenewalNotice(W.ctx, { renewalCaseId: rc.id, serviceMethod: "EMAIL", serviceRef: "reference" });
+  const offer = await proposeOffer(W.ctx, { renewalCaseId: rc.id, party: "LANDLORD", annualRent: 84000, paymentSchedule: "4 cheques" });
+  const sends = await Promise.allSettled([sendOfferToTenant(W.ctx, offer.id), sendOfferToTenant(W.ctx, offer.id)]);
+  expect(sends.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+  expect(await prisma.secureLink.count({ where: { scopeId: offer.id } })).toBe(1);
+  const emails = await prisma.notificationMessage.findMany({ where: { relatedId: offer.id } });
+  expect(emails).toHaveLength(1);
+  expect((await getRenewalRisk(W.ctx, tenancyId)).offers[0].emailStatus).toBe("QUEUED");
+  await prisma.notificationMessage.update({ where: { id: emails[0].id }, data: { status: "FAILED" } });
+  expect((await getRenewalRisk(W.ctx, tenancyId)).nextAction.code).toBe("REVIEW_DELIVERY");
+  expect((await listRenewalPipeline(W.ctx, { view: "urgent" })).map((row) => row.tenancyId)).toContain(tenancyId);
+  const { desk } = await loadDesk(W.ctx);
+  expect(desk.team.some((item) => item.label === "Review failed proposal email")).toBe(true);
+});
+
 describe("mintRenewedTenancy — single event, lineage stamped, no back-filled chain", () => {
   async function makeAgreedCase() {
     const rc = await openRenewalCase(W.ctx, tenancyId);
@@ -172,6 +203,114 @@ describe("mintRenewedTenancy — single event, lineage stamped, no back-filled c
     await acceptOffer(W.ctx, offer.id);
     return rc;
   }
+
+  it("settles a proven notice and retires the old renewal dates without dropping unpaid cheques", async () => {
+    await tenancies.updateTenancy(W.ctx, tenancyId, { endDate: daysFromNow(93), noticePeriodDays: 90 });
+    await setPaymentSchedule(W.ctx, tenancyId, [{ seq: 1, dueDate: daysFromNow(15), amount: 80000 }]);
+    const rc = await openRenewalCase(W.ctx, tenancyId);
+    const manual = await createManualDeadline(W.ctx, { tenancyId, title: "Follow up", kind: "RENEWAL_DATE", dueAt: daysFromNow(14) });
+    const gate = { tenancyId, kind: "NOTICE_GATE" as const };
+    expect(await prisma.deadline.count({ where: { ...gate, status: "OPEN" } })).toBe(1);
+    await serveRenewalNotice(W.ctx, { renewalCaseId: rc.id, serviceMethod: "EMAIL", serviceRef: "receipt" });
+    await regenerateDeadlinesForTenancy(tenancyId);
+    expect(await prisma.deadline.count({ where: { ...gate, status: "DONE" } })).toBe(1);
+    expect(await prisma.deadline.count({ where: { ...gate, status: "OPEN" } })).toBe(0);
+    expect(await prisma.riskFlag.count({ where: { scopeId: tenancyId, code: "NOTICE_GATE_WITHIN_30D", status: "OPEN" } })).toBe(0);
+    const offer = await proposeOffer(W.ctx, { renewalCaseId: rc.id, party: "LANDLORD", annualRent: 84000, paymentSchedule: "4 cheques" });
+    await acceptOffer(W.ctx, offer.id);
+    await mintRenewedTenancy(W.ctx, { renewalCaseId: rc.id, startDate: daysFromNow(94), endDate: daysFromNow(458) });
+    await regenerateDeadlinesForTenancy(tenancyId);
+    const open = await prisma.deadline.findMany({ where: { tenancyId, status: "OPEN" } });
+    expect(open.filter((item) => item.id !== manual.id).map((item) => item.kind)).toEqual(["CHEQUE_DUE"]);
+    expect(open.find((item) => item.id === manual.id)?.dueAt).toEqual(daysFromNow(14));
+    expect(await runAlertLadders(W.workspaceId)).toBe(0);
+    const { desk } = await loadDesk(W.ctx);
+    expect(desk.ahead.some((item) => item.gate === "OPEN")).toBe(false);
+  });
+
+  it("cancels unserved gates on completion and suppresses stale pre-existing reminders", async () => {
+    await tenancies.updateTenancy(W.ctx, tenancyId, { endDate: daysFromNow(93), noticePeriodDays: 90 });
+    const rc = await makeAgreedCase();
+    const gate = await prisma.deadline.findFirstOrThrow({ where: { tenancyId, kind: "NOTICE_GATE", status: "OPEN" } });
+    await mintRenewedTenancy(W.ctx, { renewalCaseId: rc.id, startDate: daysFromNow(94), endDate: daysFromNow(458) });
+    expect(await prisma.deadline.findUnique({ where: { id: gate.id } })).toMatchObject({ status: "CANCELLED" });
+    // Simulate a historical row. Reading the calendar and running the job must
+    // leave the original data untouched until explicit regeneration.
+    await prisma.deadline.update({ where: { id: gate.id }, data: { status: "OPEN" } });
+    expect((await listDeadlines(W.ctx)).some((row) => row.id === gate.id)).toBe(false);
+    expect(await runAlertLadders(W.workspaceId)).toBe(0);
+    expect(await prisma.deadline.findUnique({ where: { id: gate.id } })).toMatchObject({ status: "OPEN" });
+    await regenerateDeadlinesForTenancy(tenancyId);
+    expect(await prisma.deadline.count({ where: { tenancyId, status: "OPEN" } })).toBe(0);
+  });
+
+  it("keeps the notice gate open until proof is recorded", async () => {
+    const rc = await openRenewalCase(W.ctx, tenancyId);
+    await serveRenewalNotice(W.ctx, { renewalCaseId: rc.id, serviceMethod: "EMAIL" });
+    await regenerateDeadlinesForTenancy(tenancyId);
+    expect(await prisma.deadline.count({ where: { tenancyId, kind: "NOTICE_GATE", status: "OPEN" } })).toBe(1);
+  });
+
+  it("rejects changed terms without claiming the case or creating a successor", async () => {
+    const rc = await makeAgreedCase();
+    const terms = {
+      renewalCaseId: rc.id,
+      startDate: daysFromNow(61),
+      endDate: daysFromNow(425),
+      annualRent: 84_000,
+      chequeCount: 4,
+    };
+    for (const changes of [{ annualRent: 91_000 }, { chequeCount: 2 }, { paymentTermsNote: "2 cheques" }]) {
+      await expect(mintRenewedTenancy(W.ctx, { ...terms, ...changes })).rejects.toMatchObject({ status: 422 });
+    }
+    expect(await prisma.tenancy.count({ where: { renewsFromTenancyId: tenancyId } })).toBe(0);
+    expect(await prisma.renewalCase.findUniqueOrThrow({ where: { id: rc.id } })).toMatchObject({
+      status: "AGREED", renewedTenancyId: null,
+    });
+    expect(await prisma.evidenceEvent.count({ where: { type: "RENEWAL_COMPLETED" } })).toBe(0);
+  });
+
+  it("rolls back the successor and schedule on a late failure, then retries once", async () => {
+    const rc = await makeAgreedCase();
+    const args = { renewalCaseId: rc.id, startDate: daysFromNow(61), endDate: daysFromNow(425), chequeCount: 4 };
+    const spy = vi.spyOn(audit, "recordAudit").mockRejectedValueOnce(new Error("audit unavailable"));
+    try {
+      await expect(mintRenewedTenancy(W.ctx, args)).rejects.toThrow("audit unavailable");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await prisma.tenancy.count({ where: { renewsFromTenancyId: tenancyId } })).toBe(0);
+    expect(await prisma.paymentItem.count()).toBe(0);
+    expect(await prisma.evidenceEvent.count({ where: { type: "RENEWAL_COMPLETED" } })).toBe(0);
+    const successor = await mintRenewedTenancy(W.ctx, args);
+    expect(successor.paymentTermsNote).toBe("4 cheques");
+    expect(Number(successor.annualRent)).toBe(84000);
+    expect(await prisma.paymentItem.count()).toBe(4);
+    const accepted = await prisma.offer.findFirstOrThrow({ where: { renewalCaseId: rc.id, status: "ACCEPTED" } });
+    const receipt = await prisma.evidenceEvent.findFirstOrThrow({ where: { type: "RENEWAL_COMPLETED" } });
+    expect(receipt.payload).toMatchObject({ acceptedOfferId: accepted.id, acceptedOfferVersion: 1, paymentSchedule: "4 cheques" });
+  });
+
+  it("retains bespoke terms without inferring cheque counts from other numbers", async () => {
+    const rc = await openRenewalCase(W.ctx, tenancyId);
+    const offer = await proposeOffer(W.ctx, {
+      renewalCaseId: rc.id, party: "LANDLORD", annualRent: 84000,
+      paymentSchedule: "2 transfers, balance on handover", startDate: daysFromNow(61), termMonths: 12,
+    });
+    await acceptOffer(W.ctx, offer.id);
+    const startDate = daysFromNow(61);
+    const endDate = new Date(Date.UTC(startDate.getUTCFullYear() + 1, startDate.getUTCMonth(), startDate.getUTCDate() - 1));
+    const args = { renewalCaseId: rc.id, startDate, endDate };
+    await expect(mintRenewedTenancy(W.ctx, { ...args, chequeCount: 2 })).rejects.toMatchObject({ status: 422 });
+    const shiftedStart = daysFromNow(62);
+    const shiftedEnd = new Date(Date.UTC(shiftedStart.getUTCFullYear() + 1, shiftedStart.getUTCMonth(), shiftedStart.getUTCDate() - 1));
+    await expect(mintRenewedTenancy(W.ctx, { ...args, startDate: shiftedStart, endDate: shiftedEnd })).rejects.toMatchObject({ status: 422 });
+    await expect(mintRenewedTenancy(W.ctx, { ...args, endDate: daysFromNow(90) })).rejects.toMatchObject({ status: 422 });
+    await expect(mintRenewedTenancy(W.ctx, { ...args, acceptedOfferId: "stale" })).rejects.toMatchObject({ status: 409 });
+    const successor = await mintRenewedTenancy(W.ctx, args);
+    expect(successor.paymentTermsNote).toBe(offer.paymentSchedule);
+    expect(await prisma.paymentItem.count()).toBe(0);
+  });
 
   it("creates the successor, sets renewsFromTenancyId, and emits exactly one RENEWAL_COMPLETED row", async () => {
     const rc = await makeAgreedCase();

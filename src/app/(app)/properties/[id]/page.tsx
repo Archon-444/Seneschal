@@ -3,11 +3,12 @@ import { notFound } from "next/navigation";
 import type { TenancyStatus } from "@prisma/client";
 import { requireCtx } from "@/server/auth/request";
 import { hasCapability } from "@/server/authz";
+import { paymentClearance } from "@/server/services/exhibits";
 import { getProperty } from "@/server/services/properties";
 import { getRenewalWorkspace } from "@/server/services/renewalWorkspace";
 import { listDocuments } from "@/server/services/documents";
 import { getEvidenceTimeline } from "@/server/services/evidenceReadModel";
-import { daysBetween, formatDubaiDate, todayInDubai } from "@/server/calculators/dates";
+import { daysBetween, formatDubaiDateTime, formatDubaiDate, todayInDubai } from "@/server/calculators/dates";
 import {
   Callout,
   Chip,
@@ -128,22 +129,22 @@ export default async function PropertyDetailPage({
 
   return (
     <RecordScope>
-      <nav aria-label="Breadcrumb" className="mb-2 text-[13px] text-ink-muted">
-        <Link href="/properties" className="text-ink-soft hover:text-ink hover:underline">
+      <nav aria-label="Breadcrumb" className="mb-2 text-[13px] text-ink-muted [overflow-wrap:anywhere]">
+        <Link href="/properties" className="text-ink-soft underline underline-offset-2 hover:text-ink">
           Properties
         </Link>{" "}
         / {title}
       </nav>
 
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+      <header className="mb-5 flex flex-wrap [overflow-wrap:anywhere] items-end justify-between gap-x-8 gap-y-4">
         <div className="min-w-0">
           <h1 className="font-slab text-[30px] font-semibold leading-tight tracking-[-0.01em]">{title}</h1>
           <p className="mt-1.5 text-[13.5px] text-ink-soft">
             {kind}
             {tenancyFull ? (
               <>
-                {" · "}contract <span className="figure">{formatDubaiDate(tenancyFull.startDate)}</span> –{" "}
-                <span className="figure">{formatDubaiDate(tenancyFull.endDate)}</span>
+                {" · "}contract <span className="figure whitespace-nowrap">{formatDubaiDate(tenancyFull.startDate)}</span> –{" "}
+                <span className="figure whitespace-nowrap">{formatDubaiDate(tenancyFull.endDate)}</span>
                 {" · "}
                 <Chip tone={TENANCY_TONE[tenancyFull.status]}>{words(tenancyFull.status)}</Chip>
               </>
@@ -155,28 +156,29 @@ export default async function PropertyDetailPage({
             )}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-          {approachingRenewal && workspace && (
-            <div className="sm:text-right">
-              <p className="text-[15px] font-semibold">Renewal approaching</p>
-              <p className="text-[12.5px] text-ink-soft">
+        <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-5 gap-y-3 border-t border-sheet-line pt-4">
+          {workspace && (
+            <div className="max-w-xl">
+              <p className="text-[15px] font-semibold">{workspace.risk.nextAction.label}</p>
+              <p className="mt-1 text-[13px] text-ink-soft">{workspace.risk.nextAction.reason}</p>
+              {approachingRenewal && <p className="mt-1 text-[12.5px] text-ink-soft">
                 <span className="figure">{daysToEnd}</span> days to expiry
-              </p>
+              </p>}
             </div>
           )}
-          <div className="flex gap-2">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
             {!tenancy && canWriteTenancies && (
               <RecordLinkButton variant="primary" href={`/tenancies/new?propertyId=${id}`}>
                 Add tenancy
               </RecordLinkButton>
             )}
-            {tenancyFull && canExportEvidence && (
-              <RecordLinkButton href={`/api/v1/tenancies/${tenancyFull.id}/evidence-pack.pdf`}>Download evidence pack</RecordLinkButton>
-            )}
             {tenancyFull && workspace && (
-              <RecordLinkButton variant={approachingRenewal ? "primary" : "secondary"} href={`/renewals/${tenancyFull.id}`}>
+              <RecordLinkButton variant="primary" href={workspace.risk.nextAction.href}>
                 Open renewal case
               </RecordLinkButton>
+            )}
+            {tenancyFull && canExportEvidence && (
+              <RecordLinkButton href={`/api/v1/tenancies/${tenancyFull.id}/evidence-pack.pdf`}>Download evidence pack</RecordLinkButton>
             )}
           </div>
         </div>
@@ -223,7 +225,7 @@ export default async function PropertyDetailPage({
                       </Fact>
                       <Fact label="Landlord">
                         {landlord ? (
-                          <Link href={`/contacts/${landlord.id}`} className="underline-offset-2 hover:underline">
+                          <Link href={`/contacts/${landlord.id}`} className="underline underline-offset-2">
                             {landlord.name}
                           </Link>
                         ) : (
@@ -232,7 +234,7 @@ export default async function PropertyDetailPage({
                       </Fact>
                       <Fact label="Tenant">
                         {tenant ? (
-                          <Link href={`/contacts/${tenant.id}`} className="underline-offset-2 hover:underline">
+                          <Link href={`/contacts/${tenant.id}`} className="underline underline-offset-2">
                             {tenant.name}
                           </Link>
                         ) : (
@@ -247,7 +249,7 @@ export default async function PropertyDetailPage({
                     {tenancyFull.deadlines.length === 0 ? (
                       <SheetNote>No open deadlines on this tenancy.</SheetNote>
                     ) : (
-                      <RecordTable headers={["Due", "Kind", "Rule"]}>
+                      <RecordTable label="Tenancy deadlines" headers={["Due", "Kind", "Rule"]}>
                         {tenancyFull.deadlines.map((deadline) => (
                           <tr key={deadline.id}>
                             <RecordCell className="whitespace-nowrap">
@@ -271,6 +273,27 @@ export default async function PropertyDetailPage({
             </div>
 
             <div className="min-w-0 space-y-8">
+              {evidence && evidence.events.length > 0 && (
+                <section aria-label="Recent activity">
+                  <SheetHeading>Recent activity</SheetHeading>
+                  <ol className="mb-3 divide-y divide-rule border-y border-rule">
+                    {evidence.events.slice(0, 3).map((event) => (
+                      <li key={event.id} className="py-2.5">
+                        <time dateTime={event.occurredAt.toISOString()} className="figure text-xs text-ink-muted">
+                          {formatDubaiDateTime(event.occurredAt)}
+                        </time>
+                        <Link href={`/properties/${id}?tab=evidence#event-${event.id}`}
+                          className="mt-1 block text-[13.5px] font-medium underline-offset-2 hover:underline">
+                          {event.title}
+                        </Link>
+                      </li>
+                    ))}
+                  </ol>
+                  <Link href={`/properties/${id}?tab=evidence`} className="font-medium underline underline-offset-2">
+                    View evidence history
+                  </Link>
+                </section>
+              )}
               {pos && renewalRisk?.latestIndex && tenancyFull && (
                 <section>
                   <SheetHeading level={3}>Market position</SheetHeading>
@@ -388,14 +411,14 @@ export default async function PropertyDetailPage({
           (tenancyFull ? (
             <section>
               <SheetHeading
-                meta={`${tenancyFull.paymentItems.filter((item) => item.status === "CLEARED").length} of ${tenancyFull.paymentItems.length} cleared`}
+                meta={paymentClearance(tenancyFull.paymentItems).summary}
               >
                 Payment schedule
               </SheetHeading>
               {tenancyFull.paymentItems.length === 0 ? (
                 <SheetNote>No instalments recorded for this tenancy.</SheetNote>
               ) : (
-                <RecordTable headers={["No.", "Due", "Amount", "Instrument", "Cheque no", "Bank", "Status", "Actions"]}>
+                <RecordTable label="Payment schedule" headers={["No.", "Due", "Amount", "Instrument", "Cheque no", "Bank", "Status", "Actions"]}>
                   {tenancyFull.paymentItems.map((item) => (
                     <PaymentRow
                       key={item.id}
@@ -436,11 +459,11 @@ export default async function PropertyDetailPage({
               {docs.length === 0 ? (
                 <SheetNote>No documents on file for this property.</SheetNote>
               ) : (
-                <RecordTable headers={["File", "Kind", "Uploaded", "SHA-256"]}>
+                <RecordTable label="Property documents" headers={["File", "Kind", "Uploaded", "SHA-256"]}>
                   {docs.map((doc) => (
                     <tr key={doc.id}>
                       <RecordCell>
-                        <Link href={`/vault/${doc.id}`} className="text-ink underline-offset-2 hover:underline">
+                        <Link href={`/vault/${doc.id}`} className="text-ink underline underline-offset-2">
                           {doc.fileName}
                         </Link>
                       </RecordCell>

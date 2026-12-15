@@ -62,3 +62,17 @@ test("proof and risk read-only views load without forbidden actions", async ({ b
   await expect(page.getByText(/can be acknowledged by an authorized/i)).toBeVisible();
   await context.close();
 });
+
+test("workspace delivery is visible only to the administrator", async ({ page, browser, baseURL }) => {
+  await page.goto("/notifications");
+  const overview = page.getByText(/Workspace delivery ·/);
+  await expect(overview).toBeVisible();
+  await overview.click();
+  await expect(page.getByText(/Queued messages include pending retries/)).toBeVisible();
+
+  const viewer = await browser.newPage({ storageState: authState.auditor, baseURL });
+  await viewer.goto("/notifications");
+  await expect(viewer.getByRole("heading", { name: "Notifications", exact: true })).toBeVisible();
+  await expect(viewer.getByText(/Workspace delivery ·/)).toHaveCount(0);
+  await viewer.close();
+});

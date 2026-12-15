@@ -46,30 +46,29 @@ export function UploadForm({
     );
   }
 
-  return (
-    <Card>
-      <form action={uploadDocumentAction} className="flex flex-wrap items-end gap-4">
-        <input type="hidden" name="scopeType" value={scopeType} />
-        <input type="hidden" name="scopeId" value={scopeId} />
-        <input type="hidden" name="back" value={back} />
-        <Field label="File" hint={`Up to ${MAX_UPLOAD_LABEL} per file.`} error={sizeError ?? undefined}>
-          <input type="file" name="file" required onChange={onFileChange} className="text-sm" />
-        </Field>
-        <Field label="Kind">
-          <select name="kind" className={inputClass} defaultValue={defaultKind ?? DOCUMENT_KINDS[0]}>
-            {DOCUMENT_KINDS.map((k) => (
-              <option key={k} value={k}>{k.replace(/_/g, " ")}</option>
-            ))}
-          </select>
-        </Field>
-        {allowExtract && (
-          <label className="flex items-center gap-2 pb-2 text-sm text-navy-700">
-            <input type="checkbox" name="extract" value="yes" defaultChecked={extractDefault} />
-            Extract fields (review before commit)
-          </label>
-        )}
-        <Button type="submit" variant="secondary" disabled={!!sizeError}>Upload</Button>
-      </form>
-    </Card>
+  const form = (
+    <form action={uploadDocumentAction} className="flex min-w-0 flex-wrap items-end gap-4 [overflow-wrap:anywhere] [&>label]:min-w-0 [&>label]:max-w-full">
+      <input type="hidden" name="scopeType" value={scopeType} />
+      <input type="hidden" name="scopeId" value={scopeId} />
+      <input type="hidden" name="back" value={back} />
+      <Field label="File" hint={`Up to ${MAX_UPLOAD_LABEL} per file.`} error={sizeError ?? undefined}>
+        <input type="file" name="file" required onChange={onFileChange} className="block w-full min-w-0 max-w-full text-sm" />
+      </Field>
+      <Field label="Kind">
+        <select name="kind" className={`${inputClass} max-w-full`} defaultValue={defaultKind ?? DOCUMENT_KINDS[0]}>
+          {DOCUMENT_KINDS.map((k) => (
+            <option key={k} value={k}>{k.replace(/_/g, " ")}</option>
+          ))}
+        </select>
+      </Field>
+      {allowExtract && (
+        <label className="flex items-center gap-2 pb-2 text-sm text-navy-700">
+          <input type="checkbox" name="extract" value="yes" defaultChecked={extractDefault} />
+          Extract fields for review
+        </label>
+      )}
+      <Button type="submit" variant="secondary" disabled={!!sizeError}>Upload</Button>
+    </form>
   );
+  return scopeType === "WORKSPACE" ? form : <Card className="min-w-0">{form}</Card>;
 }

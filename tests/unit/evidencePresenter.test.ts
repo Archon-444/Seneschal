@@ -107,3 +107,12 @@ describe("evidence presenter", () => {
     expect(presented.technicalDetails.storedUtc).toBe("2026-08-18T08:15:00.000Z");
   });
 });
+
+it("labels an approval link by its purpose without attributing a verified identity", () => {
+  const result = presentEvidenceEvent(event({
+    type: "APPROVAL_GRANTED", scopeType: "OFFER", actorType: "TENANT_LINK", actorId: null,
+    payload: { viaLink: true, offerVersion: 3 },
+  }), { actorLabel: "tenant link actor" });
+  expect(result.actorLabel).toBe("Owner sign-off link · identity unverified");
+  expect(result.summary).toBe("Approval granted for offer v3.");
+});

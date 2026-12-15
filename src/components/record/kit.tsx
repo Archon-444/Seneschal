@@ -76,8 +76,8 @@ const BUTTON: Record<Variant, string> = {
 };
 
 export function recordButtonClass(variant: Variant = "primary", className = ""): string {
-  const shape = variant === "quiet" ? "h-auto px-0" : "h-9 px-3.5";
-  return `inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-[13.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${shape} ${BUTTON[variant]} ${className}`;
+  const shape = variant === "quiet" ? "h-auto px-0" : "min-h-11 px-3.5 py-1.5 sm:min-h-9";
+  return `inline-flex items-center justify-center gap-2 text-center [overflow-wrap:anywhere] rounded-md text-[13.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${shape} ${BUTTON[variant]} ${className}`;
 }
 
 export function RecordButton({
@@ -154,9 +154,9 @@ export function Figure({ amount, className = "" }: { amount: number; className?:
 }
 
 /** A plain ruled table: sentence-case header in muted ink, hairline rows. */
-export function RecordTable({ headers, children, className = "" }: { headers: string[]; children: ReactNode; className?: string }) {
+export function RecordTable({ label, headers, children, className = "" }: { label: string; headers: string[]; children: ReactNode; className?: string }) {
   return (
-    <div className={`overflow-x-auto ${className}`}>
+    <div role="region" aria-label={label} tabIndex={0} className={`overflow-x-auto ${className}`}>
       <table className="w-full border-collapse text-left text-[13.5px]">
         <thead>
           <tr>

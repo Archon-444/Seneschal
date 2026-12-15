@@ -141,39 +141,52 @@ export async function transitionPayment(
     else assertSameWorkspace(ctx, doc);
   }
 
-  const updated = await prisma.paymentItem.update({
-    where: { id: paymentItemId },
-    data: {
-      status: to,
-      proofDocId: opts?.proofDocId ?? undefined,
-      confirmedById: ctx.userId,
-      notes: opts?.notes ?? undefined,
-    },
-  });
-
-  const evidenceType = TRANSITION_EVIDENCE[to];
-  if (evidenceType) {
-    await recordEvidence({
-      workspaceId: ctx.workspaceId,
-      type: evidenceType,
-      actorType: ctx.isStaff ? "STAFF" : "USER",
-      actorId: ctx.userId,
-      onBehalfOfId: ctx.onBehalfOfId,
-      scopeType: "PAYMENT_ITEM",
-      scopeId: paymentItemId,
-      tenancyId: item!.tenancyId,
-      propertyId: item!.tenancy.propertyId,
-      payload: {
-        from: item!.status,
-        to,
-        seq: item!.seq,
-        amount: String(item!.amount),
-        chequeNo: item!.chequeNo,
-        proofDocId: opts?.proofDocId ?? null,
-        confirmedBy: ctx.userId,
+  const updated = await prisma.$transaction(async (tx) => {
+    const updated = await tx.paymentItem.update({
+      where: { id: paymentItemId, status: item!.status },
+      data: {
+        status: to,
+        proofDocId: opts?.proofDocId ?? undefined,
+        confirmedById: ctx.userId,
+        notes: opts?.notes ?? undefined,
       },
     });
-  }
+
+    const evidenceType = TRANSITION_EVIDENCE[to];
+    if (evidenceType) {
+      await recordEvidence({
+        workspaceId: ctx.workspaceId,
+        type: evidenceType,
+        actorType: ctx.isStaff ? "STAFF" : "USER",
+        actorId: ctx.userId,
+        onBehalfOfId: ctx.onBehalfOfId,
+        scopeType: "PAYMENT_ITEM",
+        scopeId: paymentItemId,
+        tenancyId: item!.tenancyId,
+        propertyId: item!.tenancy.propertyId,
+        payload: {
+          from: item!.status,
+          to,
+          seq: item!.seq,
+          amount: String(item!.amount),
+          chequeNo: item!.chequeNo,
+          proofDocId: opts?.proofDocId ?? null,
+          confirmedBy: ctx.userId,
+        },
+      }, tx);
+    }
+
+    if (to === "CLEARED" || to === "CANCELLED") {
+      await tx.deadline.updateMany({
+        where: {
+          workspaceId: ctx.workspaceId, tenancyId: item!.tenancyId, kind: "CHEQUE_DUE", status: "OPEN",
+          computedFrom: { path: ["discriminator"], equals: paymentItemId },
+        },
+        data: { status: to === "CLEARED" ? "DONE" : "CANCELLED" },
+      });
+    }
+    return updated;
+  });
 
   if (["RECEIVED", "CLEARED", "CANCELLED"].includes(to)) {
     await clearPaymentLate(paymentItemId);

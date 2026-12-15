@@ -181,11 +181,18 @@ export async function completeDeadlineAction(formData: FormData) {
   revalidatePath("/calendar");
 }
 
+// A change of URL after a write makes the next task come from a fresh server render.
+// The page resolves the receipt from the authorized record, never from URL text.
+function renewalReceiptPath(tenancyId: string, view: "case" | "terms", task: import("@/server/services/renewalWorkspace").RenewalTaskCode): string {
+  const record = `/renewals/${encodeURIComponent(tenancyId)}`;
+  return `${record}?view=${view}&receipt=${task}#saved-step`;
+}
+
 export async function openRenewalCaseAction(formData: FormData) {
   const ctx = await requireCtx();
   const tenancyId = s(formData, "tenancyId");
   await renewals.openRenewalCase(ctx, tenancyId);
-  revalidatePath(`/renewals/${tenancyId}`);
+  return renewalReceiptPath(tenancyId, "case", "OPEN_CASE");
 }
 
 export async function captureIndexAction(formData: FormData) {
@@ -208,7 +215,7 @@ export async function captureIndexAction(formData: FormData) {
     source: opt(formData, "source"),
     note: opt(formData, "note"),
   });
-  revalidatePath(`/renewals/${tenancyId}`);
+  return renewalReceiptPath(tenancyId, "case", "ASSESS_SOURCE");
 }
 
 export async function proposeOfferAction(formData: FormData) {
@@ -223,28 +230,27 @@ export async function proposeOfferAction(formData: FormData) {
     termMonths: num(formData, "termMonths"),
     note: opt(formData, "note"),
   });
-  revalidatePath(`/renewals/${tenancyId}`);
+  return renewalReceiptPath(tenancyId, "terms", s(formData, "party") === "TENANT" ? "RECORD_RESPONSE" : "PROPOSE_TERMS");
 }
 
 export async function acceptOfferAction(formData: FormData) {
   const ctx = await requireCtx();
   await renewals.acceptOffer(ctx, s(formData, "offerId"));
-  revalidatePath(`/renewals/${s(formData, "tenancyId")}`);
+  return renewalReceiptPath(s(formData, "tenancyId"), "terms", "RECORD_RESPONSE");
 }
 
 /** Complete an AGREED renewal: mint the successor tenancy. Thin pass-through —
  *  the service gates on renewals.decide and rejects a non-AGREED case (422). */
 export async function mintRenewedTenancyAction(formData: FormData) {
   const ctx = await requireCtx();
-  await renewals.mintRenewedTenancy(ctx, {
+  const successor = await renewals.mintRenewedTenancy(ctx, {
     renewalCaseId: s(formData, "renewalCaseId"),
     startDate: new Date(s(formData, "startDate")),
     endDate: new Date(s(formData, "endDate")),
-    annualRent: Number(s(formData, "annualRent")),
-    paymentTermsNote: opt(formData, "paymentTermsNote"),
+    acceptedOfferId: s(formData, "acceptedOfferId"),
     chequeCount: num(formData, "chequeCount"),
   });
-  revalidatePath(`/renewals/${s(formData, "tenancyId")}`);
+  return `/renewals/${successor.renewsFromTenancyId}?view=evidence`;
 }
 
 /** Upload an optional proof-of-service document scoped to the renewal case and
@@ -285,7 +291,7 @@ export async function serveNoticeAction(formData: FormData) {
     docId,
     attestation,
   });
-  revalidatePath(`/renewals/${s(formData, "tenancyId")}`);
+  return renewalReceiptPath(s(formData, "tenancyId"), "case", "PROVE_SERVICE");
 }
 
 export async function confirmNoticeServiceAction(formData: FormData) {
@@ -304,13 +310,13 @@ export async function confirmNoticeServiceAction(formData: FormData) {
     docId,
     attestation,
   });
-  revalidatePath(`/renewals/${s(formData, "tenancyId")}`);
+  return renewalReceiptPath(s(formData, "tenancyId"), "case", "PROVE_SERVICE");
 }
 
 export async function sendOfferToTenantAction(formData: FormData) {
   const ctx = await requireCtx();
   await renewals.sendOfferToTenant(ctx, s(formData, "offerId"));
-  revalidatePath(`/renewals/${s(formData, "tenancyId")}`);
+  return renewalReceiptPath(s(formData, "tenancyId"), "terms", "SEND_TERMS");
 }
 
 export async function captureBenchmarkAction(formData: FormData) {

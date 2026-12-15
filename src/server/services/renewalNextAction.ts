@@ -1,3 +1,4 @@
+import type { DeliveryStatus } from "../notify/delivery";
 import type { NoticeStatus, OfferParty, OfferStatus, RenewalStatus } from "@prisma/client";
 
 export type RenewalNextActionCode =
@@ -9,6 +10,7 @@ export type RenewalNextActionCode =
   | "PREPARE_TERMS"
   | "SEND_OFFER"
   | "AWAIT_TENANT"
+  | "REVIEW_DELIVERY"
   | "REVIEW_COUNTER"
   | "COMPLETE_RENEWAL"
   | "REVIEW_COMPLETED_CASE"
@@ -25,6 +27,7 @@ export interface RenewalNextAction {
   dueAt?: Date;
   href: string;
   responsibleLayer?: string;
+  approvalBlocked?: boolean;
 }
 
 export interface RenewalNextActionInput {
@@ -40,6 +43,7 @@ export interface RenewalNextActionInput {
     party: OfferParty;
     status: OfferStatus;
     sentToTenant: boolean;
+    emailStatus?: DeliveryStatus;
   } | null;
   hasAcceptedOffer: boolean;
   renewedTenancyId?: string | null;
@@ -52,9 +56,12 @@ function gateUrgency(daysToGate: number): RenewalUrgency {
 }
 
 export function deriveRenewalNextAction(input: RenewalNextActionInput): RenewalNextAction {
-  const href = `/renewals/${input.tenancyId}?view=case`;
+  const task = chooseTask(input);
+  return { ...task, href: renewalTaskHref(input.tenancyId, task.code) };
+}
+
+function chooseTask(input: RenewalNextActionInput): Omit<RenewalNextAction, "href"> {
   const base = {
-    href,
     dueAt: input.noticeGateAt,
     urgency: gateUrgency(input.daysToGate),
   } as const;
@@ -197,11 +204,21 @@ export function deriveRenewalNextAction(input: RenewalNextActionInput): RenewalN
         responsibleLayer: "Authorized renewal operator",
       };
     }
+    if (input.currentOffer.emailStatus === "FAILED") {
+      return {
+        ...base,
+        code: "REVIEW_DELIVERY",
+        label: "Review failed proposal email",
+        reason: "Check the tenant’s email address and arrange follow-up. The tenant link is on file.",
+        urgency: "WARN",
+        responsibleLayer: "Authorized renewal operator",
+      };
+    }
     return {
       ...base,
       code: "AWAIT_TENANT",
       label: "Await tenant response",
-      reason: "The current proposal was sent and remains open for the tenant.",
+      reason: "A tenant link is on file. Check the email status under Terms.",
       urgency: "NORMAL",
       responsibleLayer: "Tenant",
     };
@@ -214,4 +231,28 @@ export function deriveRenewalNextAction(input: RenewalNextActionInput): RenewalN
     urgency: "WARN",
     responsibleLayer: "Fiduciary oversight",
   };
+}
+
+/** Preserve the underlying task so the Terms view can offer a new version
+ * when appropriate. Only the next visible step and its destination change. */
+export function withOwnerApproval(action: RenewalNextAction, tenancyId: string, blocked: boolean): RenewalNextAction {
+  if (!blocked || !["SEND_OFFER", "REVIEW_COUNTER", "COMPLETE_RENEWAL"].includes(action.code)) return action;
+  return {
+    ...action,
+    approvalBlocked: true,
+    label: "Review owner sign-off",
+    reason: "The workspace requires the owner's approval of the current terms before this step can proceed.",
+    responsibleLayer: "Decision-authorized fiduciary or manager",
+    href: renewalTaskHref(tenancyId, action.code),
+  };
+}
+
+/** The Desk, property file and case header all land on the same decision. */
+function renewalTaskHref(tenancyId: string, code: RenewalNextActionCode) {
+  const terms: RenewalNextActionCode[] = [
+    "PREPARE_TERMS", "SEND_OFFER", "AWAIT_TENANT", "REVIEW_DELIVERY", "REVIEW_COUNTER", "COMPLETE_RENEWAL",
+  ];
+  const view = terms.includes(code) ? "terms"
+    : code === "REVIEW_COMPLETED_CASE" || code === "NO_ACTION" ? "evidence" : "case";
+  return `/renewals/${tenancyId}?view=${view}#active-task`;
 }
