@@ -40,13 +40,68 @@ change to it.
 | What is authority? | A **workspace membership** with `renewals.write` / `renewals.decide`, scoped by `AuthzContext`. There is no separate “landlord mandate” aggregate. |
 | Verified ownership? | `Contact.verifiedAt` + append-only `LANDLORD_VERIFIED` (`src/server/services/landlords.ts`). Used as a listing badge / fact. **Not a gate** on `openRenewalCase`, `proposeOffer`, or `mintRenewedTenancy`. |
 | Delegated portfolio authority? | `MANAGING_AGENT` via live `PropertyAssignment` rows (`delegateScope.ts`). The delegate may prepare inside the assigned property book. |
-| Signed landlord mandate? | Episodic **`APPROVAL` secure link** to the absentee owner (`decideApprovalViaLink`). Optional on an offer; the seed demonstrates it. Not required before opening an assessment. |
+| Signed landlord mandate? | Episodic **`APPROVAL` secure link** to the absentee owner (`decideApprovalViaLink`). Optional by default. The workspace can require it for commitments. Assessment and drafting stay open. |
 | Can an operator prepare without proven authority? | **Yes.** `openRenewalCase` only checks `renewals.write` and tenancy scope. Serving notice, proposing, and minting are further capability / case-state checks, not a verified-landlord check. |
-| Minimum pilot-safe proof for one landlord / one property / one tenancy? | Seed path: OWNER contact on the tenancy (`landlordContactId` / `ownerContactId`), fiduciary or manager membership to run the loop, tenant as `TENANT_OFFER` link-party. Optional: verify the OWNER contact; optional: mint an `APPROVAL` link for absentee sign-off. |
+| Minimum pilot-safe proof for one landlord / one property / one tenancy? | Seed path: OWNER contact on the tenancy (`landlordContactId` / `ownerContactId`), fiduciary or manager membership to run the loop, tenant as `TENANT_OFFER` link-party. Verify the owner according to the mandate. Request owner sign-off when required. |
 
-Making verification or an `APPROVAL` decision a **hard precondition** of
-opening a case or proposing terms would be a new product rule. It is listed
-below rather than encoded here.
+## Follow-up and authority
+
+The Desk defaults to **Team**, limited to records the caller can already see.
+**Mine** means the caller holds the live managing-agent assignment on the
+property. **Unassigned** includes work with no single property, such as a
+portfolio-wide proof request. A tenant or proof contact can owe a response
+while a different person coordinates follow-up. Decision rights still come
+from the relevant capability. Only renewal decision-makers and scoped managing
+agents see follow-up assignments. Assignment changes use the existing
+assignment grid at `/members/assignments` and require `clients.assign`.
+
+In optional workspaces, an authorised operator can proceed even after a rejection. Decision-makers can
+see the latest request for the current version in Terms. The intended recipient
+must be the active OWNER contact on the tenancy, falling back to the property
+owner if the tenancy has no landlord. A one-use bearer link records a response.
+Anyone with a forwarded link can use it, so the evidence alone cannot establish
+the respondent's identity or prove a standing mandate.
+
+Each request binds the contact, offer, unit, version, party, annual rent,
+payment method and schedule, term length and any explicit start and end dates.
+A date left open is outside that sign-off. Earlier links for offers with
+explicit dates need reissuing because the old snapshot omitted dates.
+A change of terms or owner makes the old receipt inapplicable. Reissuing
+cancels the previous link. Prior decisions remain in the evidence record.
+
+## Workspace approval policy
+
+Apply migration `20261214120000_renewal_owner_approval` before deploying the
+updated application. Regenerate the Prisma client. Existing and new workspaces
+start with `requireRenewalOwnerApproval` set to false.
+
+An administrator with `workspace.configure` can open **Settings → Workspace
+renewal policy**, choose **Required for every renewal** and save. The change
+applies immediately to the next operator action in open and future cases.
+To return to the default, choose **Optional** and save. Each change records
+the administrator, workspace, timestamp and direction in the audit log.
+
+| Action | When sign-off is required |
+| --- | --- |
+| Open an assessment, record notice service or draft terms | Existing capability and case checks continue to apply. |
+| Send an offer, accept a counter or create the successor tenancy | The latest request must be approved for this version, owner and recorded terms. |
+| Respond to an offer already sent | The tenant may still respond. Staff need current sign-off to complete the renewal. |
+
+The Desk and renewal queue direct decision-makers to **Review owner sign-off**
+when required approval is missing. The **Ready to complete** filter excludes
+those blocked cases until the current version is approved.
+
+In **Terms**, request sign-off and share the one-use link privately. Reload
+the case after the owner responds. A new request replaces the old one. A
+pending, rejected or stale request blocks commitments. If the owner is missing,
+correct the contact record before requesting approval. The check runs within
+the write transaction so a blocked send cannot queue a message or create a
+tenant link. Existing agreements, links and completion evidence are preserved.
+
+The workspace rule does not encode per-property mandates. Check that a common
+rule fits the portfolio and that the recorded terms cover the owner's mandate.
+An approval does not establish identity, standing authority or consent to
+dates omitted from the approved offer.
 
 ## What can stay manual in the first pilot
 
@@ -55,13 +110,11 @@ below rather than encoded here.
 - Physical service of notice (the app records method, delivery reference, and
   proof document).
 - WhatsApp delivery (built, off by default — ops/approvals, not code).
-- Landlord verification and absentee `APPROVAL` — available, not mandatory.
+- Landlord verification and private delivery of owner sign-off links.
 
 ## Follow-ups (not blocking a one-landlord demo)
 
-1. **Product:** should `LANDLORD_VERIFIED` or a completed `APPROVAL` be required
-   before `openRenewalCase` / `proposeOffer` / `mintRenewedTenancy`? Today they
-   are not.
+1. Decide whether mixed portfolios need owner-specific mandates or stronger identity verification.
 2. Maintenance UI, WhatsApp inbound proof, and the payments/DDS rail remain
    out of this loop (schema-only, ops, and Phase 2 non-goal respectively).
 

@@ -27,13 +27,14 @@ export async function createSecureLink(
      *  (the evidence-collection links); listing-share links pass listings.publish. */
     requiredCapability?: Capability;
   },
+  db: Prisma.TransactionClient = prisma,
 ): Promise<{ linkId: string; url: string }> {
   require_(ctx, args.requiredCapability ?? "proofs.write");
   // scope-audit: capability-gated link minter; the entrypoint that calls it
   // (sendProofRequest→getProofRequest, listing share→getListing) has already
   // scoped the target scopeId for the caller before a link is minted.
   const { token, tokenHash } = generateToken();
-  const link = await prisma.secureLink.create({
+  const link = await db.secureLink.create({
     data: {
       workspaceId: ctx.workspaceId,
       purpose: args.purpose,
@@ -54,7 +55,7 @@ export async function createSecureLink(
     verb: "securelink.create",
     objectType: "SecureLink",
     objectId: link.id,
-  });
+  }, db);
   const base = process.env.APP_BASE_URL ?? "http://localhost:3000";
   return { linkId: link.id, url: `${base}/link/${token}` };
 }

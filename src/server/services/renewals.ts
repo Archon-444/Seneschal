@@ -3,15 +3,18 @@ import { prisma } from "../db";
 import { type AuthzContext, AuthzError, assertSameWorkspace, isDelegateRole, require_, scope } from "../authz";
 import { recordAudit } from "../audit";
 import { recordEvidence } from "../evidence";
+import { deliveryStatus, type DeliveryStatus } from "../notify/delivery";
 import { notify } from "../notify";
 import { evaluateRenewalRisk, evaluateRiskForTenancy } from "./risk";
-import { evenChequeSchedule, setPaymentSchedule } from "./payments";
-import { regenerateDeadlinesForTenancy } from "./deadlines";
+import { evenChequeSchedule } from "./payments";
+import { agreedChequeCount, successorDates } from "./renewalTerms";
+import { regenerateDeadlinesForTenancy, settleRenewalDeadlines } from "./deadlines";
 import { inIds, resolveClientScopeIds } from "./clientScope";
 import { resolveDelegateScopeIds } from "./delegateScope";
 import { createSecureLink, consumeLinkUse } from "./secureLinks";
+import { enforceOwnerApproval, offersNeedingApproval } from "./approvals";
 import { getTenancy, setTenancyStatus } from "./tenancies";
-import { deriveRenewalNextAction, type RenewalNextAction } from "./renewalNextAction";
+import { deriveRenewalNextAction, withOwnerApproval, type RenewalNextAction } from "./renewalNextAction";
 import { DECREE_43_CALCULATOR_VERSION, decree43, type RentPositionResult } from "../calculators/rent";
 import {
   contractExpiry,
@@ -222,11 +225,14 @@ export interface OfferView {
   paymentSchedule: string;
   paymentMethod: string | null;
   termMonths: number | null;
+  proposedStartDate: Date | null;
+  proposedEndDate: Date | null;
   status: OfferStatus;
   note: string | null;
   createdAt: Date;
   sentToTenant: boolean;
   sentToTenantAt: Date | null;
+  emailStatus: DeliveryStatus | null;
   permittedMaxSnapshot: number | null;
   indexCitation: {
     source: string | null;
@@ -410,6 +416,25 @@ export async function listBenchmarks(ctx: AuthzContext) {
   });
 }
 
+/** Secure links record issuance. Only the matching outbound message can establish email status. */
+async function offerEmailStatuses(ctx: AuthzContext, offerIds: string[]) {
+  const statuses = new Map<string, DeliveryStatus>();
+  if (!offerIds.length) return statuses;
+  // scope-audit: only offers already resolved through getTenancy or the scoped pipeline.
+  const rows = await prisma.notificationMessage.findMany({
+    where: {
+      workspaceId: ctx.workspaceId, relatedType: "OFFER", relatedId: { in: offerIds },
+      direction: "OUTBOUND", channel: "EMAIL", templateCode: "renewal_offer_v1",
+    },
+    select: { relatedId: true, status: true, providerRef: true },
+    orderBy: { createdAt: "asc" },
+  });
+  for (const row of rows) {
+    if (row.relatedId) statuses.set(row.relatedId, deliveryStatus(row));
+  }
+  return statuses;
+}
+
 /** Assemble the renewal risk report for one tenancy. */
 export async function getRenewalRisk(ctx: AuthzContext, tenancyId: string): Promise<RenewalRisk> {
   require_(ctx, "renewals.read");
@@ -441,6 +466,7 @@ export async function getRenewalRisk(ctx: AuthzContext, tenancyId: string): Prom
       })
     : [];
   const sentOfferIds = new Set(tenantLinks.map((link) => link.scopeId));
+  const emailStatuses = await offerEmailStatuses(ctx, [...sentOfferIds]);
   const sentOfferAt = new Map(tenantLinks.map((link) => [link.scopeId, link.createdAt]));
 
   const currentNotice = renewalCase
@@ -460,6 +486,9 @@ export async function getRenewalRisk(ctx: AuthzContext, tenancyId: string): Prom
     ? decree43(Number(tenancy!.annualRent), latestIndex.marketRentAvg)
     : null;
   const latestOffer = offers.at(-1) ?? null;
+  const needsApproval = await offersNeedingApproval(ctx, latestOffer && renewalCase ? [
+    { offer: latestOffer, tenancy, currentOfferId: renewalCase.currentOfferId },
+  ] : []);
   const nextAction = deriveRenewalNextAction({
     tenancyId,
     noticeGateAt: gate.date,
@@ -474,6 +503,7 @@ export async function getRenewalRisk(ctx: AuthzContext, tenancyId: string): Prom
           party: latestOffer.party,
           status: latestOffer.status,
           sentToTenant: sentOfferIds.has(latestOffer.id),
+          emailStatus: emailStatuses.get(latestOffer.id),
         }
       : null,
     hasAcceptedOffer: offers.some((offer) => offer.status === "ACCEPTED"),
@@ -519,19 +549,23 @@ export async function getRenewalRisk(ctx: AuthzContext, tenancyId: string): Prom
       paymentSchedule: o.paymentSchedule,
       paymentMethod: o.paymentMethod,
       termMonths: o.termMonths,
+      proposedStartDate: o.proposedStartDate ?? o.startDate,
+      proposedEndDate: o.proposedEndDate,
       status: o.status,
       note: o.note,
       createdAt: o.createdAt,
       sentToTenant: sentOfferIds.has(o.id),
       sentToTenantAt: sentOfferAt.get(o.id) ?? null,
+      emailStatus: emailStatuses.get(o.id) ?? null,
       permittedMaxSnapshot: o.permittedMaxSnapshot != null ? Number(o.permittedMaxSnapshot) : null,
       indexCitation: normalizedOfferCitation(o.indexCitation),
     })),
-    nextAction,
+    nextAction: withOwnerApproval(nextAction, tenancyId, !!latestOffer && needsApproval.has(latestOffer.id)),
   };
 }
 
 export interface PipelineRow {
+  propertyId: string;
   tenancyId: string;
   unit: string;
   ownerName: string | null;
@@ -594,7 +628,7 @@ export async function listRenewalPipeline(
   // the horizon; the completed view also keeps terminal cases discoverable.
   const cases = await prisma.renewalCase.findMany({
     where: { workspaceId: ctx.workspaceId, archivedAt: null },
-    select: { id: true, tenancyId: true, status: true, decidedOfferId: true, renewedTenancyId: true },
+    select: { id: true, tenancyId: true, status: true, currentOfferId: true, decidedOfferId: true, renewedTenancyId: true },
     orderBy: { updatedAt: "desc" },
   });
   const caseByTenancy = new Map<string, (typeof cases)[number]>();
@@ -683,6 +717,14 @@ export async function listRenewalPipeline(
       })
     : [];
   const sentOfferIds = new Set(tenantLinks.map((link) => link.scopeId));
+  const emailStatuses = await offerEmailStatuses(ctx, [...sentOfferIds]);
+
+  const needsApproval = await offersNeedingApproval(ctx, tenancies.flatMap((tenancy) => {
+    const current = caseByTenancy.get(tenancy.id);
+    if (!current || TERMINAL.includes(current.status)) return [];
+    const offer = offerByCase.get(current.id);
+    return offer ? [{ offer, tenancy, currentOfferId: current.currentOfferId }] : [];
+  }));
 
   let rows: PipelineRow[] = tenancies.map((t) => {
     const gate = noticeGate(t.endDate, t.noticePeriodDays);
@@ -715,13 +757,14 @@ export async function listRenewalPipeline(
       caseStatus: renewalCase?.status ?? null,
       noticeStatus: notice?.status ?? null,
       currentOffer: offer
-        ? { party: offer.party, status: offer.status, sentToTenant: sentOfferIds.has(offer.id) }
+        ? { party: offer.party, status: offer.status, sentToTenant: sentOfferIds.has(offer.id), emailStatus: emailStatuses.get(offer.id) }
         : null,
       hasAcceptedOffer: renewalCase ? acceptedCaseIds.has(renewalCase.id) : false,
       renewedTenancyId: renewalCase?.renewedTenancyId ?? null,
     });
     return {
       tenancyId: t.id,
+      propertyId: t.propertyId,
       unit,
       ownerName: p.clientPrincipalId ? clientName.get(p.clientPrincipalId) ?? null : null,
       noticeGateAt: gate.date,
@@ -734,13 +777,13 @@ export async function listRenewalPipeline(
       isBenchmark,
       indexState: marketRentAvg == null ? "MISSING" : provisionalIndex ? "PROVISIONAL" : "VERIFIED",
       stage: renewalCase?.status ?? null,
-      nextAction,
+      nextAction: withOwnerApproval(nextAction, t.id, !!offer && needsApproval.has(offer.id)),
     };
   });
 
   const view = opts?.view ?? "all";
   const viewCodes: Partial<Record<RenewalPipelineView, RenewalNextAction["code"][]>> = {
-    urgent: ["CAPTURE_INDEX", "VERIFY_INDEX_SOURCE", "OPEN_CASE", "SERVE_NOTICE", "ADD_SERVICE_EVIDENCE", "REVIEW_CASE"],
+    urgent: ["CAPTURE_INDEX", "VERIFY_INDEX_SOURCE", "OPEN_CASE", "SERVE_NOTICE", "ADD_SERVICE_EVIDENCE", "REVIEW_CASE", "REVIEW_DELIVERY"],
     "awaiting-evidence": ["ADD_SERVICE_EVIDENCE"],
     "awaiting-tenant": ["AWAIT_TENANT"],
     "ready-to-complete": ["COMPLETE_RENEWAL"],
@@ -751,6 +794,7 @@ export async function listRenewalPipeline(
   } else if (view !== "all") {
     const codes = viewCodes[view] ?? [];
     rows = rows.filter((row) => codes.includes(row.nextAction.code));
+    if (view === "ready-to-complete") rows = rows.filter((row) => !row.nextAction.approvalBlocked);
     if (view === "urgent") rows = rows.filter((row) => row.nextAction.urgency === "CRITICAL" || row.nextAction.urgency === "WARN");
   }
 
@@ -923,6 +967,7 @@ export async function acceptOffer(ctx: AuthzContext, offerId: string) {
   // we surface as a clean 409.
   try {
     await prisma.$transaction(async (tx) => {
+      await enforceOwnerApproval(tx, ctx.workspaceId, offerId);
       const claim = await tx.offer.updateMany({
         where: { id: offerId, status: { in: ["SENT", "COUNTERED"] } },
         data: { status: "ACCEPTED" },
@@ -981,34 +1026,50 @@ export async function sendOfferToTenant(ctx: AuthzContext, offerId: string) {
   if (!offer!.tenancyId) throw new AuthzError("Not a renewal offer", 422);
   const tenancy = await getTenancy(ctx, offer!.tenancyId); // enforces client scope
 
-  const link = await createSecureLink(ctx, {
-    purpose: "TENANT_OFFER",
-    scopeType: "OFFER",
-    scopeId: offerId,
-    contactId: tenancy!.tenantContactId ?? undefined,
-    maxUses: 5,
+  return prisma.$transaction(async (tx) => {
+    await enforceOwnerApproval(tx, ctx.workspaceId, offerId);
+    // Serialize competing submissions for this version. Link, queue entry and
+    // receipts must either all exist or all roll back.
+    const claim = await tx.offer.updateMany({
+      where: { id: offerId, workspaceId: ctx.workspaceId, party: "LANDLORD", status: "SENT" },
+      data: { status: "SENT" },
+    });
+    if (!claim.count) throw new AuthzError("Only an open landlord proposal can be sent.", 409);
+    const existing = await tx.secureLink.findFirst({
+      where: { workspaceId: ctx.workspaceId, scopeType: "OFFER", scopeId: offerId, purpose: "TENANT_OFFER" },
+      select: { id: true },
+    });
+    if (existing) throw new AuthzError("This proposal already has a tenant link. Check its email status.", 409);
+
+    const link = await createSecureLink(ctx, {
+      purpose: "TENANT_OFFER",
+      scopeType: "OFFER",
+      scopeId: offerId,
+      contactId: tenancy!.tenantContactId ?? undefined,
+      maxUses: 5,
+    }, tx);
+    const unit = [tenancy!.property.community, tenancy!.property.unitNo].filter(Boolean).join(" · ");
+    await notify({
+      workspaceId: ctx.workspaceId,
+      channel: "EMAIL",
+      templateCode: "renewal_offer_v1",
+      toContactId: tenancy!.tenantContactId ?? undefined,
+      subject: `Renewal proposal — ${unit || "your tenancy"}`,
+      body: `Your landlord has shared a renewal proposal of AED ${Number(offer!.annualRent).toLocaleString("en-AE")}/yr. View it and respond (accept, counter, or ask a question): ${link.url}`,
+      relatedType: "OFFER",
+      relatedId: offerId,
+    }, tx);
+    await recordAudit({
+      workspaceId: ctx.workspaceId,
+      actorType: ctx.isStaff ? "STAFF" : "USER",
+      actorId: ctx.userId,
+      onBehalfOfId: ctx.onBehalfOfId,
+      verb: "renewal.send_offer",
+      objectType: "Offer",
+      objectId: offerId,
+    }, tx);
+    return link;
   });
-  const unit = [tenancy!.property.community, tenancy!.property.unitNo].filter(Boolean).join(" · ");
-  await notify({
-    workspaceId: ctx.workspaceId,
-    channel: "EMAIL",
-    templateCode: "renewal_offer_v1",
-    toContactId: tenancy!.tenantContactId ?? undefined,
-    subject: `Renewal proposal — ${unit || "your tenancy"}`,
-    body: `Your landlord has shared a renewal proposal of AED ${Number(offer!.annualRent).toLocaleString("en-AE")}/yr. View it and respond (accept, counter, or ask a question): ${link.url}`,
-    relatedType: "OFFER",
-    relatedId: offerId,
-  });
-  await recordAudit({
-    workspaceId: ctx.workspaceId,
-    actorType: ctx.isStaff ? "STAFF" : "USER",
-    actorId: ctx.userId,
-    onBehalfOfId: ctx.onBehalfOfId,
-    verb: "renewal.send_offer",
-    objectType: "Offer",
-    objectId: offerId,
-  });
-  return link;
 }
 
 export interface TenantOfferView {
@@ -1271,13 +1332,14 @@ export interface MintRenewedTenancyInput {
   startDate: Date;
   /** Last day of the successor tenancy. */
   endDate: Date;
-  /** Annual rent for the successor tenancy (the agreed figure). */
-  annualRent: number;
+  /** Caller assertions only. Persisted terms come from the decided offer. */
+  acceptedOfferId?: string;
+  annualRent?: number;
   /** Optional successor contract document. */
   contractDocId?: string;
   paymentTermsNote?: string;
   noticePeriodDays?: number;
-  /** Optional even-split cheque count (clamped to 12). 0/omitted skips the schedule. */
+  /** Optional even split. The requested count must match the plain accepted schedule. */
   chequeCount?: number;
 }
 
@@ -1305,9 +1367,9 @@ export async function mintRenewedTenancy(ctx: AuthzContext, input: MintRenewedTe
   if (rc!.renewedTenancyId) {
     throw new AuthzError("A successor tenancy has already been minted for this case", 409);
   }
-  if (!(input.annualRent > 0)) throw new AuthzError("Successor rent must be a positive amount", 422);
-  if (input.endDate.getTime() <= input.startDate.getTime()) {
-    throw new AuthzError("Successor endDate must be after startDate", 422);
+  const offerId = rc!.decidedOfferId;
+  if (!offerId || (input.acceptedOfferId !== undefined && input.acceptedOfferId !== offerId)) {
+    throw new AuthzError("Refresh the case and check the accepted offer before completing.", 409);
   }
   const predecessor = await getTenancy(ctx, rc!.tenancyId); // client-scope gate
 
@@ -1318,24 +1380,46 @@ export async function mintRenewedTenancy(ctx: AuthzContext, input: MintRenewedTe
   // count 0 and aborts before any second successor is created. The successor is
   // created in the same tx (a failed create rolls the claim back), and
   // Tenancy.renewsFromTenancyId @unique is the final DB backstop.
-  const successor = await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
+    await enforceOwnerApproval(tx, ctx.workspaceId, offerId);
     const claim = await tx.renewalCase.updateMany({
-      where: { id: rc!.id, status: "AGREED", renewedTenancyId: null },
+      where: { id: rc!.id, workspaceId: ctx.workspaceId, status: "AGREED", decidedOfferId: offerId, renewedTenancyId: null },
       data: { status: "RENEWED" },
     });
     if (claim.count !== 1) {
       throw new AuthzError("A successor tenancy has already been minted for this case", 409);
     }
+    const offer = await tx.offer.findFirst({
+      where: { id: offerId, workspaceId: ctx.workspaceId, renewalCaseId: rc!.id, tenancyId: predecessor.id, status: "ACCEPTED" },
+    });
+    if (!offer) throw new AuthzError("No accepted offer matches this renewal case.", 409);
+
+    const annualRent = Number(offer.annualRent);
+    const { startDate, endDate } = successorDates(input.startDate, offer);
+    const actualEnd = toUtcDateOnly(input.endDate);
+    if (!(annualRent > 0) || !(actualEnd > startDate) ||
+        toUtcDateOnly(input.startDate).getTime() !== startDate.getTime() ||
+        ((offer.termMonths != null || offer.proposedEndDate) && actualEnd.getTime() !== endDate.getTime()) ||
+        (input.annualRent !== undefined && input.annualRent !== annualRent) ||
+        (input.paymentTermsNote !== undefined && input.paymentTermsNote !== offer.paymentSchedule)) {
+      throw new AuthzError("Successor terms must match the accepted offer.", 422);
+    }
+    const chequeCount = input.chequeCount ?? 0;
+    if (chequeCount !== 0 && chequeCount !== agreedChequeCount(offer)) {
+      throw new AuthzError("Cheque generation requires a matching, unambiguous accepted cheque count.", 422);
+    }
+    if (chequeCount) require_(ctx, "payments.write");
+
     const created = await tx.tenancy.create({
       data: {
         workspaceId: ctx.workspaceId,
         propertyId: rc!.propertyId,
         landlordContactId: predecessor!.landlordContactId,
         tenantContactId: predecessor!.tenantContactId,
-        startDate: toUtcDateOnly(input.startDate),
-        endDate: toUtcDateOnly(input.endDate),
-        annualRent: new Prisma.Decimal(input.annualRent),
-        paymentTermsNote: input.paymentTermsNote ?? predecessor!.paymentTermsNote ?? null,
+        startDate,
+        endDate: actualEnd,
+        annualRent: offer.annualRent,
+        paymentTermsNote: offer.paymentSchedule,
         noticePeriodDays: input.noticePeriodDays ?? predecessor!.noticePeriodDays,
         status: "ACTIVE",
         source: "MANUAL",
@@ -1345,57 +1429,59 @@ export async function mintRenewedTenancy(ctx: AuthzContext, input: MintRenewedTe
     });
     await tx.tenancy.update({ where: { id: predecessor!.id }, data: { status: "RENEWED" } });
     await tx.renewalCase.update({ where: { id: rc!.id }, data: { renewedTenancyId: created.id } });
+    await settleRenewalDeadlines(tx, ctx.workspaceId, predecessor.id, "RENEWED");
+    await evaluateRiskForTenancy(predecessor.id, tx);
+
+    // This tenancy is new. No schedule exists to replace. Keep every derived
+    // row and both receipts in the claim transaction so a failure is retryable.
+    const items = evenChequeSchedule({ startDate, endDate: actualEnd, annualRent, chequeCount });
+    if (items.length) {
+      await tx.paymentItem.createMany({
+        data: items.map((item) => ({
+          workspaceId: ctx.workspaceId,
+          tenancyId: created.id,
+          seq: item.seq,
+          dueDate: item.dueDate,
+          amount: item.amount,
+          instrument: "CHEQUE",
+        })),
+      });
+    }
+    await regenerateDeadlinesForTenancy(created.id, tx);
+    await evaluateRiskForTenancy(created.id, tx);
+    const actor = {
+      workspaceId: ctx.workspaceId,
+      actorType: ctx.isStaff ? "STAFF" as const : "USER" as const,
+      actorId: ctx.userId,
+      onBehalfOfId: ctx.onBehalfOfId,
+    };
+    await recordEvidence({
+      ...actor,
+      type: "RENEWAL_COMPLETED",
+      scopeType: "RENEWAL_CASE",
+      scopeId: rc!.id,
+      tenancyId: created.id,
+      propertyId: rc!.propertyId,
+      payload: {
+        predecessorTenancyId: predecessor.id,
+        successorTenancyId: created.id,
+        acceptedOfferId: offer.id,
+        acceptedOfferVersion: offer.version,
+        annualRent,
+        paymentSchedule: offer.paymentSchedule,
+        paymentMethod: offer.paymentMethod,
+        startDate: startDate.toISOString(),
+        endDate: actualEnd.toISOString(),
+        chequeCount,
+        generatedItemCount: items.length,
+      },
+    }, tx);
+    await recordAudit({
+      ...actor,
+      verb: "renewal.mint_successor",
+      objectType: "RenewalCase",
+      objectId: rc!.id,
+    }, tx);
     return created;
   });
-  // Re-arm the successor after the mint commits: cheque schedule (when asked)
-  // plus next-year deadlines and risk. Losing concurrent mints throw inside the
-  // transaction, so they never reach this post-commit work (no orphan rows).
-  // Deadlines before risk: evaluateRiskForTenancy reads the OPEN NOTICE_GATE row.
-  // recordEvidence stays last so RENEWAL_COMPLETED remains the final case-scoped row.
-  const chequeCount =
-    input.chequeCount && input.chequeCount > 0 ? Math.min(Math.floor(input.chequeCount), 12) : 0;
-  let generatedItemCount = 0;
-  if (chequeCount > 0) {
-    const items = evenChequeSchedule({
-      startDate: input.startDate,
-      endDate: input.endDate,
-      annualRent: input.annualRent,
-      chequeCount,
-    });
-    await setPaymentSchedule(ctx, successor.id, items);
-    generatedItemCount = items.length;
-  } else {
-    await regenerateDeadlinesForTenancy(successor.id);
-    await evaluateRiskForTenancy(successor.id);
-  }
-  await recordEvidence({
-    workspaceId: ctx.workspaceId,
-    type: "RENEWAL_COMPLETED",
-    actorType: ctx.isStaff ? "STAFF" : "USER",
-    actorId: ctx.userId,
-    onBehalfOfId: ctx.onBehalfOfId,
-    scopeType: "RENEWAL_CASE",
-    scopeId: rc!.id,
-    tenancyId: successor.id,
-    propertyId: rc!.propertyId,
-    payload: {
-      predecessorTenancyId: predecessor!.id,
-      successorTenancyId: successor.id,
-      annualRent: input.annualRent,
-      startDate: input.startDate.toISOString(),
-      endDate: input.endDate.toISOString(),
-      chequeCount,
-      generatedItemCount,
-    },
-  });
-  await recordAudit({
-    workspaceId: ctx.workspaceId,
-    actorType: ctx.isStaff ? "STAFF" : "USER",
-    actorId: ctx.userId,
-    onBehalfOfId: ctx.onBehalfOfId,
-    verb: "renewal.mint_successor",
-    objectType: "RenewalCase",
-    objectId: rc!.id,
-  });
-  return successor;
 }

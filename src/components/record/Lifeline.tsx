@@ -10,8 +10,8 @@ import { Figure, Sheet } from "./kit";
 
 const pct = (value: number) => `${(value * 100).toFixed(3)}%`;
 
-const GATE_BG: Record<GateState, string> = { OPEN: "bg-gate-open", MET: "bg-onfile", MISSED: "bg-gap" };
-const GATE_TEXT: Record<GateState, string> = { OPEN: "text-gate-open", MET: "text-onfile", MISSED: "text-gap" };
+const GATE_BG: Record<GateState, string> = { OPEN: "bg-gate-open", MET: "bg-onfile", MISSED: "bg-gap", CLOSED: "bg-ink-muted" };
+const GATE_TEXT: Record<GateState, string> = { OPEN: "text-gate-open", MET: "text-onfile", MISSED: "text-gap", CLOSED: "text-ink-muted" };
 
 export function Lifeline({ line, className = "" }: { line: LifelineModel; className?: string }) {
   const { term, window, gate } = line;
@@ -57,7 +57,10 @@ export function Lifeline({ line, className = "" }: { line: LifelineModel; classN
                 key={cheque.seq}
                 title={`${cheque.label} · ${formatDubaiDate(cheque.dueDate)}`}
                 className={`absolute top-[1.55rem] h-3 w-3 -translate-x-1/2 rounded-full ${
-                  cheque.state === "CLEARED" ? "bg-onfile" : cheque.state === "LATE" ? "bg-gap" : "border-[1.5px] border-ink-soft bg-white"
+                  cheque.state === "CLEARED" ? "bg-onfile"
+                    : cheque.state === "LATE" || cheque.state === "BOUNCED" ? "bg-gap"
+                    : cheque.state === "DEPOSITED" || cheque.state === "RECEIVED" ? "bg-pending"
+                    : "border-[1.5px] border-ink-soft bg-white"
                 }`}
                 style={{ left: pct(cheque.at) }}
               />

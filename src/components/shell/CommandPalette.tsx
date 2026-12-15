@@ -105,22 +105,22 @@ export function CommandPalette({ search }: { search: (q: string) => Promise<Sear
       <button
         type="button"
         onClick={open}
-        className="flex h-8 w-full max-w-sm items-center gap-2 rounded border border-line bg-ivory-100 px-2.5 text-[12.5px] text-muted hover:border-navy-300 hover:bg-white"
+        className="flex h-8 w-full min-w-0 max-w-sm items-center gap-2 rounded border border-sheet-line bg-desk px-2.5 text-[12.5px] text-ink-muted hover:border-ink-muted hover:bg-white"
       >
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <circle cx="11" cy="11" r="7" />
           <path d="m20 20-3.5-3.5" />
         </svg>
-        <span className="hidden flex-1 text-left sm:inline">Search properties, contacts, clients</span>
-        <kbd className="figure hidden rounded-sm border border-line bg-white px-1 text-[10px] text-muted md:inline">⌘K</kbd>
+        <span className="flex-1 truncate text-left"><span className="sm:hidden">Search</span><span className="hidden sm:inline">Search properties, contacts, clients</span></span>
+        <kbd className="figure hidden rounded-sm border border-sheet-line bg-white px-1 text-[10px] text-ink-muted md:inline">⌘K</kbd>
       </button>
       <dialog
         ref={dialogRef}
         onClose={reset}
         aria-label="Search records"
-        className="seneschal-dialog mx-auto mt-[12vh] w-full max-w-lg rounded border border-line bg-white p-0 shadow-lg"
+        className="seneschal-dialog mx-auto mt-[12vh] w-full max-w-lg rounded border border-sheet-line bg-white p-0 shadow-lg"
       >
-        <div className="border-b border-line p-3">
+        <div className="border-b border-sheet-line p-3">
           <input
             ref={inputRef}
             role="combobox"
@@ -132,22 +132,22 @@ export function CommandPalette({ search }: { search: (q: string) => Promise<Sear
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={onInputKey}
             placeholder="Search properties, contacts, clients…"
-            className="w-full bg-transparent text-sm text-navy-900 placeholder:text-muted focus:outline-none"
+            className="w-full bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none"
           />
         </div>
         <div id={listId} role="listbox" aria-label="Results" className="max-h-80 overflow-y-auto p-2">
           {q.trim().length < 2 ? (
-            <p className="px-2 py-4 text-center text-xs text-muted">
+            <p className="px-2 py-4 text-center text-xs text-ink-muted">
               Type at least two characters to search.
             </p>
           ) : pending && hits.length === 0 ? (
-            <p className="px-2 py-4 text-center text-xs text-muted">Searching…</p>
+            <p className="px-2 py-4 text-center text-xs text-ink-muted">Searching…</p>
           ) : hits.length === 0 ? (
-            <p className="px-2 py-4 text-center text-xs text-muted">No matches for “{q.trim()}”.</p>
+            <p className="px-2 py-4 text-center text-xs text-ink-muted">No matches for “{q.trim()}”.</p>
           ) : (
             groups.map((group) => (
               <div key={group.type} className="mb-1">
-                <p className="t-label px-2 pt-2 pb-1 text-muted">{GROUP_LABEL[group.type]}</p>
+                <p className="t-label px-2 pt-2 pb-1 text-ink-muted">{GROUP_LABEL[group.type]}</p>
                 {group.items.map((hit) => {
                   const index = hits.indexOf(hit);
                   return (
@@ -160,11 +160,11 @@ export function CommandPalette({ search }: { search: (q: string) => Promise<Sear
                       onMouseEnter={() => setActive(index)}
                       onClick={() => go(hit)}
                       className={`flex w-full items-baseline justify-between gap-3 rounded px-2 py-1.5 text-left text-[13px] ${
-                        index === active ? "bg-ivory-100 text-navy-900" : "text-navy-700"
+                        index === active ? "bg-desk text-ink" : "text-ink-soft"
                       }`}
                     >
                       <span className="truncate font-semibold">{hit.label}</span>
-                      {hit.sub && <span className="shrink-0 text-xs text-muted">{hit.sub}</span>}
+                      {hit.sub && <span className="shrink-0 text-xs text-ink-muted">{hit.sub}</span>}
                     </button>
                   );
                 })}
@@ -172,7 +172,7 @@ export function CommandPalette({ search }: { search: (q: string) => Promise<Sear
             ))
           )}
         </div>
-        <div className="flex items-center justify-between border-t border-line px-3 py-2 text-[10px] text-muted">
+        <div className="flex items-center justify-between border-t border-sheet-line px-3 py-2 text-[10px] text-ink-muted">
           <span>↑↓ navigate · ↵ open · esc close</span>
           <span className="figure">{hits.length > 0 ? `${hits.length} result${hits.length === 1 ? "" : "s"}` : ""}</span>
         </div>

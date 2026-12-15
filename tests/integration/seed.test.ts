@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Role } from "@prisma/client";
 import { prisma, resetDb } from "../helpers";
+import { getApprovalForLink } from "@/server/services/approvals";
 import { runSeed } from "@/server/seed";
 import { ROLE_CAPABILITIES } from "@/server/capabilities";
 
@@ -88,6 +89,7 @@ describe("runSeed — access-model gallery", () => {
     expect(m.clientPrincipalId).toBeTruthy(); // scoped to the managed client
     expect(await prisma.secureLink.count({ where: { purpose: "APPROVAL", revokedAt: null } })).toBe(1);
     const approvalLink = await prisma.secureLink.findFirstOrThrow({ where: { purpose: "APPROVAL", revokedAt: null } });
+    expect(await getApprovalForLink(approvalLink)).toMatchObject({ offerId: approvalLink.scopeId });
     expect(approvalLink.scopeType).toBe("OFFER");
     expect(await prisma.offer.findUnique({ where: { id: approvalLink.scopeId } })).toBeTruthy();
     expect(await prisma.approval.findFirst({

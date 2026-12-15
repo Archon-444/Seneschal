@@ -30,13 +30,13 @@ export function categoryForTemplate(templateCode: string): NotificationCategory 
 // decided HERE, by template code, so no caller can forget a per-call flag (fail-closed). Keyed
 // map (mirrors TEMPLATE_CATEGORY): the placeholder is what a feed/digest may safely show.
 const SENSITIVE_TEMPLATE_PLACEHOLDER: Record<string, string> = {
-  auth_reset_v1: "A password-reset link was sent to your email. It expires in 1 hour.",
+  auth_reset_v1: "Password-reset link requested. It expires in 1 hour.",
   // Token-bearing secure-link sends: the body embeds the live /link/<token> URL (and, for proof
   // requests, the proof+<token>@ intake address). The token is the only credential gating the
   // public link, so it must not persist on the feed-rendered bodyRef — store a placeholder and
   // let the live body ride the outbox payload, exactly like a reset URL.
-  proof_request_v1: "An evidence-upload request was sent to your email.",
-  renewal_offer_v1: "A renewal proposal was sent to your email.",
+  proof_request_v1: "Evidence-upload request prepared.",
+  renewal_offer_v1: "Renewal proposal prepared.",
 };
 
 export function isSensitiveTemplate(templateCode: string | null | undefined): boolean {
@@ -45,5 +45,5 @@ export function isSensitiveTemplate(templateCode: string | null | undefined): bo
 
 /** The non-secret stand-in stored as bodyRef for a sensitive template. */
 export function redactedBodyFor(templateCode: string): string {
-  return SENSITIVE_TEMPLATE_PLACEHOLDER[templateCode] ?? "[content delivered to your registered address]";
+  return SENSITIVE_TEMPLATE_PLACEHOLDER[templateCode] ?? "[private message content]";
 }

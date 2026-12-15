@@ -9,7 +9,7 @@ import { daysBetween, todayInDubai, toUtcDateOnly } from "../calculators/dates";
 
 const DAY = 86_400_000;
 
-export type GateState = "OPEN" | "MET" | "MISSED";
+export type GateState = "OPEN" | "MET" | "MISSED" | "CLOSED";
 
 export interface LifelineInput {
   /** Dubai date-only "today". */
@@ -20,6 +20,7 @@ export interface LifelineInput {
   gateAt: Date;
   /** When the change notice was recorded as served with proof, if it was. */
   noticeServedAt: Date | null;
+  renewedAt?: Date | null;
   /** Renewal steps already on record or still awaited, in any order. */
   steps: LifelineStepInput[];
   /** The next term, if terms are on the table: offered (dashed) or agreed. */
@@ -48,7 +49,7 @@ export interface LifelineChequeMark {
   seq: number;
   dueDate: Date;
   amount: number;
-  state: "CLEARED" | "DUE" | "LATE";
+  state: "CLEARED" | "RECEIVED" | "DEPOSITED" | "BOUNCED" | "DUE" | "LATE";
   label: string;
 }
 
@@ -170,16 +171,18 @@ function dayTicks(from: Date, to: Date, at: (date: Date) => number): LifelineAxi
 
 function gateDetail(state: GateState, days: number): string {
   const n = (count: number) => `${count} day${count === 1 ? "" : "s"}`;
+  if (state === "CLOSED") return "renewed without recorded service";
   if (state === "MET") return days === 0 ? "notice served on the last day" : `notice served ${n(days)} early`;
   if (state === "OPEN") return days === 0 ? "last day to serve notice" : `${n(days)} left to serve notice`;
   return days === 0 ? "passed today without notice" : `passed ${n(days)} ago without notice`;
 }
 
-export function gateState(input: { today: Date; gateAt: Date; noticeServedAt: Date | null }): GateState {
+export function gateState(input: Pick<LifelineInput, "today" | "gateAt" | "noticeServedAt" | "renewedAt">): GateState {
   const gate = toUtcDateOnly(input.gateAt);
   if (input.noticeServedAt) {
     return dubaiDay(input.noticeServedAt) <= gate ? "MET" : "MISSED";
   }
+  if (input.renewedAt && dubaiDay(input.renewedAt) <= gate) return "CLOSED";
   return toUtcDateOnly(input.today) > gate ? "MISSED" : "OPEN";
 }
 
@@ -236,7 +239,18 @@ function placeSteps(steps: DatedStep[], laneWidthPx: number): LifelineStep[] {
   });
 }
 
-const CLEARED: PaymentStatus[] = ["CLEARED", "DEPOSITED", "RECEIVED"];
+function chequeState(status: PaymentStatus, due: Date, today: Date): LifelineChequeMark["state"] {
+  switch (status) {
+    case "CLEARED":
+    case "RECEIVED":
+    case "DEPOSITED":
+    case "BOUNCED":
+    case "LATE":
+      return status;
+    default:
+      return due < today ? "LATE" : "DUE";
+  }
+}
 
 /**
  * Build the lifeline for one tenancy.
@@ -273,12 +287,8 @@ export function buildLifeline(input: LifelineInput, options: { windowWidthPx?: n
     .filter((payment) => payment.status !== "CANCELLED")
     .map((payment) => {
       const due = toUtcDateOnly(payment.dueDate);
-      const state: LifelineChequeMark["state"] = CLEARED.includes(payment.status)
-        ? "CLEARED"
-        : payment.status === "LATE" || payment.status === "BOUNCED" || due < today
-          ? "LATE"
-          : "DUE";
-      const word = state === "CLEARED" ? "cleared" : state === "LATE" ? "overdue" : "due";
+      const state = chequeState(payment.status, due, today);
+      const word = state === "LATE" ? "overdue" : state.toLowerCase();
       return {
         at: clamp(termAt(due)),
         seq: payment.seq,
@@ -289,9 +299,9 @@ export function buildLifeline(input: LifelineInput, options: { windowWidthPx?: n
       };
     });
 
-  const state = gateState({ today, gateAt, noticeServedAt: input.noticeServedAt });
+  const state = gateState(input);
   const days =
-    state === "MET" && input.noticeServedAt
+    state === "CLOSED" ? 0 : state === "MET" && input.noticeServedAt
       ? daysBetween(dubaiDay(input.noticeServedAt), gateAt)
       : state === "OPEN"
         ? daysBetween(today, gateAt)
@@ -311,7 +321,7 @@ export function buildLifeline(input: LifelineInput, options: { windowWidthPx?: n
     }));
   const gateStep = {
     key: "gate",
-    label: `Gate · ${state === "MET" ? "met" : state === "OPEN" ? "open" : "missed"}`,
+    label: `Gate · ${state.toLowerCase()}`,
     detail: gateDetail(state, days),
     at: gateAt,
     date: gateAt,

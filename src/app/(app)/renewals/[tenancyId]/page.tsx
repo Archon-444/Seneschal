@@ -1,6 +1,11 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
+import { deliveryLabel } from "@/server/notify/delivery";
+import { renewalApprovalRequired } from "@/server/services/workspace";
+import { ownerSignOffStatus } from "@/server/services/approvals";
+import Link from "next/link";
+import { hasCapability } from "@/server/authz";
 import { requireCtx } from "@/server/auth/request";
+import { agreedChequeCount, successorDates } from "@/server/services/renewalTerms";
 import { getRenewalWorkspace } from "@/server/services/renewalWorkspace";
 import type { RenewalWorkspaceTask } from "@/server/services/renewalWorkspace";
 import type { RenewalRisk } from "@/server/services/renewals";
@@ -14,11 +19,11 @@ import {
   CiteNotes,
   Figure,
   FolderTabs,
-  RecordButton,
   RecordCell,
   RecordField,
   RecordFootnote,
   recordInputClass,
+  recordButtonClass,
   RecordLinkButton,
   RecordScope,
   RecordTable,
@@ -39,6 +44,7 @@ import {
   sendOfferToTenantAction,
   serveNoticeAction,
 } from "../../actions";
+import { RenewalForm } from "./RenewalForm";
 import { RequestOwnerApprovalForm } from "./RequestOwnerApprovalForm";
 
 // The renewal case, in the Record look (CLAUDE.md, screen order step 2): the
@@ -55,20 +61,12 @@ const VIEWS: { value: WorkspaceView; label: string }[] = [
   { value: "details", label: "Details" },
 ];
 
-const TERMS_ACTIONS = new Set([
-  "PREPARE_TERMS",
-  "SEND_OFFER",
-  "AWAIT_TENANT",
-  "REVIEW_COUNTER",
-  "COMPLETE_RENEWAL",
-]);
-
 export default async function RenewalWorkspacePage({
   params,
   searchParams,
 }: {
   params: Promise<{ tenancyId: string }>;
-  searchParams: Promise<{ view?: string }>;
+  searchParams: Promise<{ view?: string; receipt?: string }>;
 }) {
   const { tenancyId } = await params;
   const query = await searchParams;
@@ -85,33 +83,37 @@ export default async function RenewalWorkspacePage({
     ? (query.view as WorkspaceView)
     : "case";
   const { risk, tasks, lifeline, exhibits, events, successor, capabilities } = workspace!;
+  const currentOffer = risk.offers.at(-1);
+  const [signOff, approvalRequired] = view === "terms" && capabilities.canDecide && currentOffer && !risk.renewalCase?.renewedTenancyId
+    ? await Promise.all([ownerSignOffStatus(ctx, currentOffer.id), renewalApprovalRequired(ctx)])
+    : [null, false] as const;
+  const receipt = tasks.find((task) => task.code === query.receipt)?.receipt;
   const t = risk.tenancy;
   const property = t.property;
   const unit = [property.community, property.building, property.unitNo].filter(Boolean).join(" · ") || "Unit";
-  const actionView = TERMS_ACTIONS.has(risk.nextAction.code)
-    ? "terms"
-    : risk.nextAction.code === "REVIEW_COMPLETED_CASE" || risk.nextAction.code === "NO_ACTION"
-      ? "evidence"
-      : "case";
   const responsible = risk.nextAction.responsibleLayer ?? "Review owner";
   const renewalYear = new Date(t.endDate.getTime() + 86_400_000).getUTCFullYear();
   const hrefFor = (exhibit: Exhibit) => `/renewals/${tenancyId}?view=${exhibit.view}`;
 
   return (
     <RecordScope>
-      <nav aria-label="Breadcrumb" className="mb-2 text-[13px] text-ink-muted">
-        <Link href="/renewals" className="text-ink-soft hover:text-ink hover:underline">
+      <nav aria-label="Breadcrumb" className="mb-2 text-[13px] text-ink-muted [overflow-wrap:anywhere]">
+        <Link href="/renewals" className="text-ink-soft underline underline-offset-2 hover:text-ink">
           Renewals
         </Link>{" "}
-        / {unit}
+        / {hasCapability(ctx, "properties.read") ? (
+          <Link href={`/properties/${property.id}`} className="text-ink-soft underline underline-offset-2 hover:text-ink">
+            {unit} · Property file
+          </Link>
+        ) : unit}
       </nav>
 
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+      <header className="mb-5 flex flex-wrap [overflow-wrap:anywhere] items-end justify-between gap-x-8 gap-y-4">
         <div className="min-w-0">
           <h1 className="font-slab text-[30px] font-semibold leading-tight tracking-[-0.01em]">{unit}</h1>
           <p className="mt-1.5 text-[13.5px] text-ink-soft">
             Renewal case
-            {" · "}contract <span className="figure">{formatDubaiDate(t.startDate)}</span> – <span className="figure">{formatDubaiDate(t.endDate)}</span>
+            {" · "}contract <span className="figure whitespace-nowrap">{formatDubaiDate(t.startDate)}</span> – <span className="figure whitespace-nowrap">{formatDubaiDate(t.endDate)}</span>
             {t.ejariNo && (
               <>
                 {" · "}Ejari <span className="figure">{t.ejariNo}</span>
@@ -121,24 +123,24 @@ export default async function RenewalWorkspacePage({
             <Chip tone={caseTone(risk)}>{caseStatusWords(risk)}</Chip>
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-          <div className="sm:text-right">
-            <p className="text-[15px] font-semibold">{risk.nextAction.label}</p>
+        <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-5 gap-y-3 border-t border-sheet-line pt-4">
+          <div>
+            <h2 className="text-[15px] font-semibold">{risk.nextAction.label}</h2>
             <p className="text-[12.5px] text-ink-soft">
               {responsible}
               {risk.nextAction.urgency !== "NONE" && <> · {risk.nextAction.urgency.toLowerCase()} priority</>}
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
+            <a
+              className={recordButtonClass("primary")}
+              href={risk.nextAction.href}
+            >
+              Go to current task
+            </a>
             {capabilities.canExportEvidence && (
               <RecordLinkButton href={`/api/v1/tenancies/${tenancyId}/evidence-pack.pdf`}>Download evidence pack</RecordLinkButton>
             )}
-            <RecordLinkButton
-              variant="primary"
-              href={`/renewals/${tenancyId}?view=${actionView}${actionView === "case" ? "#active-task" : ""}`}
-            >
-              Go to current task
-            </RecordLinkButton>
           </div>
         </div>
       </header>
@@ -154,9 +156,15 @@ export default async function RenewalWorkspacePage({
           current={view}
           tabs={VIEWS.map((candidate) => ({ ...candidate, href: `/renewals/${tenancyId}?view=${candidate.value}` }))}
         >
+          {receipt && (
+            <p id="saved-step" role="status" className="mb-5 scroll-mt-24 border-l-2 border-onfile bg-onfile-tint px-4 py-3 text-sm text-ink">
+              <strong className="text-onfile">Saved</strong> · {receipt.label} · {" "}
+              <span className="figure">{formatDubaiDateTime(receipt.at)}</span>
+            </p>
+          )}
           {view === "case" && <CaseView risk={risk} tasks={tasks} tenancyId={tenancyId} canWrite={capabilities.canWrite} canDecide={capabilities.canDecide} />}
           {view === "terms" && (
-            <TermsView risk={risk} tenancyId={tenancyId} canWrite={capabilities.canWrite} canDecide={capabilities.canDecide} />
+            <TermsView approvalRequired={approvalRequired} signOff={signOff} risk={risk} tenancyId={tenancyId} canWrite={capabilities.canWrite} canDecide={capabilities.canDecide} />
           )}
           {view === "evidence" && (
             <EvidenceView
@@ -229,7 +237,7 @@ function CaseView({
 }) {
   return (
     <div className="grid gap-x-10 gap-y-8 xl:grid-cols-[minmax(0,1fr)_24rem]">
-      <section id="active-task" className="scroll-mt-24" aria-labelledby="active-task-title">
+      <section id="active-task" tabIndex={-1} className="scroll-mt-24" aria-labelledby="active-task-title">
         <div className="mb-1 flex flex-wrap items-baseline justify-between gap-3">
           <h2 id="active-task-title" className="font-slab text-[22px] font-semibold leading-tight">
             {risk.nextAction.label}
@@ -260,7 +268,7 @@ function CaseView({
                     {task.receipt.eventId && (
                       <>
                         {" · "}
-                        <Link href={`/renewals/${tenancyId}?view=evidence#event-${task.receipt.eventId}`} className="text-ink-soft underline-offset-2 hover:underline">
+                        <Link href={`/renewals/${tenancyId}?view=evidence#event-${task.receipt.eventId}`} className="text-ink-soft underline underline-offset-2">
                           receipt
                         </Link>
                       </>
@@ -302,10 +310,10 @@ function ActiveTask({
       );
     case "OPEN_CASE":
       return canWrite ? (
-        <form action={openRenewalCaseAction}>
+        <RenewalForm save={openRenewalCaseAction}>
           <input type="hidden" name="tenancyId" value={tenancyId} />
-          <RecordButton type="submit">Open renewal case</RecordButton>
-        </form>
+          <RecordSubmitButton pendingLabel="Saving…">Open renewal case</RecordSubmitButton>
+        </RenewalForm>
       ) : (
         <ReadOnlyNote>An authorized renewal operator opens the case. You can continue to review the source and dates.</ReadOnlyNote>
       );
@@ -319,12 +327,13 @@ function ActiveTask({
     case "PREPARE_TERMS":
     case "SEND_OFFER":
     case "AWAIT_TENANT":
+    case "REVIEW_DELIVERY":
     case "REVIEW_COUNTER":
     case "COMPLETE_RENEWAL":
-      return <RecordLinkButton variant="primary" href={`/renewals/${tenancyId}?view=terms`}>Open terms workspace</RecordLinkButton>;
+      return <a className={recordButtonClass("primary")} href={`/renewals/${tenancyId}?view=terms`}>Open terms workspace</a>;
     case "REVIEW_COMPLETED_CASE":
     case "NO_ACTION":
-      return <RecordLinkButton variant="primary" href={`/renewals/${tenancyId}?view=evidence`}>Review case evidence</RecordLinkButton>;
+      return <a className={recordButtonClass("primary")} href={`/renewals/${tenancyId}?view=evidence`}>Review case evidence</a>;
     default:
       return (
         <ReadOnlyNote>
@@ -341,7 +350,7 @@ function CaptureIndexForm({ tenancyId, currentRent }: { tenancyId: string; curre
         Current rent <Figure amount={currentRent} />/yr. An official DLD/RERA source requires a source reference; otherwise
         the figure remains a provisional concierge estimate.
       </SheetNote>
-      <form action={captureIndexAction} className="grid gap-4 sm:grid-cols-2">
+      <RenewalForm save={captureIndexAction} className="grid gap-4 sm:grid-cols-2">
         <input type="hidden" name="tenancyId" value={tenancyId} />
         <RecordField label="Index average market rent (AED/yr)">
           <input name="marketRentAvg" type="number" min="1" step="1" required className={recordInputClass} placeholder="e.g. 96000" />
@@ -363,9 +372,9 @@ function CaptureIndexForm({ tenancyId, currentRent }: { tenancyId: string; curre
           <input name="comparableBasis" className={recordInputClass} placeholder="e.g. 2BR, Marina Heights" />
         </RecordField>
         <div className="sm:col-span-2">
-          <RecordButton type="submit">Save index figure</RecordButton>
+          <RecordSubmitButton pendingLabel="Saving…">Save index figure</RecordSubmitButton>
         </div>
-      </form>
+      </RenewalForm>
     </div>
   );
 }
@@ -400,7 +409,7 @@ function NoticeService({
               Service is recorded but remains awaiting proof. The case has not advanced to served.
             </Callout>
           )}
-          <form action={pending ? confirmNoticeServiceAction : serveNoticeAction} className="space-y-4">
+          <RenewalForm save={pending ? confirmNoticeServiceAction : serveNoticeAction} className="space-y-4">
             <input type="hidden" name="renewalCaseId" value={renewalCaseId} />
             <input type="hidden" name="tenancyId" value={tenancyId} />
             {pending && <input type="hidden" name="noticeId" value={notice!.id} />}
@@ -429,14 +438,14 @@ function NoticeService({
               </RecordField>
             </fieldset>
             <div className="flex flex-wrap items-center gap-3">
-              <RecordButton type="submit" variant="secondary">
+              <RecordSubmitButton pendingLabel="Saving…" variant="secondary">
                 {pending ? "Confirm service with evidence" : "Record notice service"}
-              </RecordButton>
+              </RecordSubmitButton>
               <span className="text-[12.5px] text-ink-muted">
                 {pending ? "Proof is required to move the notice to served." : "Without proof, service remains recorded but awaiting evidence."}
               </span>
             </div>
-          </form>
+          </RenewalForm>
         </>
       ) : (
         <ReadOnlyNote>Notice service and proof are recorded by a decision-authorized fiduciary or manager.</ReadOnlyNote>
@@ -464,7 +473,11 @@ function TermsView({
   tenancyId,
   canWrite,
   canDecide,
+  signOff,
+  approvalRequired,
 }: {
+  approvalRequired: boolean;
+  signOff: Awaited<ReturnType<typeof ownerSignOffStatus>> | null;
   risk: RenewalRisk;
   tenancyId: string;
   canWrite: boolean;
@@ -483,24 +496,141 @@ function TermsView({
   const t = risk.tenancy;
   const property = t.property;
   const ownerContactId = t.landlordContactId ?? property.ownerContactId;
-  const acceptedOffer = risk.offers.find((offer) => offer.status === "ACCEPTED") ?? null;
+  const acceptedOffer = risk.offers.find((offer) => offer.id === risk.renewalCase?.decidedOfferId && offer.status === "ACCEPTED") ?? null;
   const latestOffer = risk.offers.at(-1) ?? null;
   const canPropose = canWrite && ["PREPARE_TERMS", "REVIEW_COUNTER"].includes(risk.nextAction.code);
-  const canSend = canWrite && risk.nextAction.code === "SEND_OFFER";
-  const canAccept = canDecide && risk.nextAction.code === "REVIEW_COUNTER";
+  const blocked = risk.nextAction.approvalBlocked || (approvalRequired && signOff !== "Approved");
+  const canSend = !blocked && canWrite && risk.nextAction.code === "SEND_OFFER";
+  const canAccept = !blocked && canDecide && risk.nextAction.code === "REVIEW_COUNTER";
   const cited = risk.offers.filter((offer) => offer.permittedMaxSnapshot != null);
 
+  const difference = latestOffer ? latestOffer.annualRent - Number(t.annualRent) : 0;
   return (
-    <div className="space-y-8">
-      <section>
-        <SheetHeading meta={<Chip tone="pending">{risk.nextAction.label}</Chip>}>Versioned terms history</SheetHeading>
+    <div id="active-task" tabIndex={-1} className="scroll-mt-6 space-y-6">
+      <section aria-label="Renewal review">
+        <SheetHeading meta={latestOffer && <Chip tone={latestOffer.status === "ACCEPTED" ? "onfile" : "neutral"}>
+          {latestOffer.party === "TENANT" ? "Tenant" : "Landlord"} · v{latestOffer.version}
+        </Chip>}>Review terms</SheetHeading>
+        <SheetNote className="mb-4">{risk.nextAction.reason}</SheetNote>
+        {latestOffer && (
+          <div className="mb-5">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-md border border-rule p-4">
+                <p className="text-ink-soft">Current annual rent</p>
+                <Figure className="my-1 block text-[17px]" amount={Number(t.annualRent)} />
+                <p className="text-ink-soft [overflow-wrap:anywhere]">{t.paymentTermsNote || "No payment terms recorded"}</p>
+                <p className="figure mt-1 text-xs text-ink-muted">{formatDubaiDate(t.startDate)} – {formatDubaiDate(t.endDate)}</p>
+              </div>
+              <div className="rounded-md border border-sheet-line bg-desk p-4">
+                <p className="text-ink-soft">{latestOffer.status === "ACCEPTED" ? "Accepted" : "Proposed"} annual rent · v{latestOffer.version}</p>
+                <Figure className="my-1 block text-[17px]" amount={latestOffer.annualRent} />
+                <p className="text-ink-soft [overflow-wrap:anywhere]">{latestOffer.paymentSchedule}</p>
+                <p className="figure mt-1 text-xs text-ink-muted">
+                  {latestOffer.proposedStartDate && latestOffer.proposedEndDate
+                    ? `${formatDubaiDate(latestOffer.proposedStartDate)} – ${formatDubaiDate(latestOffer.proposedEndDate)}`
+                    : latestOffer.termMonths ? `${latestOffer.termMonths} months` : "Term dates not fixed"}
+                </p>
+              </div>
+            </div>
+            <p className="mt-3 font-medium">
+              {difference === 0 ? "Annual rent unchanged" : (
+                <><Figure amount={Math.abs(difference)} /> {difference > 0 ? "more" : "less"} per year</>
+              )}
+            </p>
+            {latestOffer.permittedMaxSnapshot != null && (
+              <p className={latestOffer.annualRent > latestOffer.permittedMaxSnapshot ? "mt-2 font-medium text-gap" : "mt-2 text-ink-soft"}>
+                Frozen ceiling estimate · <Figure amount={latestOffer.permittedMaxSnapshot} />
+                {latestOffer.indexCitation?.provisional && " · Provisional source"}
+                {latestOffer.annualRent > latestOffer.permittedMaxSnapshot && " · Above estimate, review before proceeding"}
+              </p>
+            )}
+          </div>
+        )}
+        {signOff && latestOffer && (
+          <RequestOwnerApprovalForm
+            key={latestOffer.id}
+            offerId={latestOffer.id}
+            version={latestOffer.version}
+            contactId={ownerContactId}
+            required={approvalRequired}
+            initialStatus={signOff}
+          />
+        )}
+        {latestOffer && canAccept && latestOffer.status === "COUNTERED" && (
+          <RenewalForm save={acceptOfferAction}>
+            <input type="hidden" name="offerId" value={latestOffer.id} />
+            <input type="hidden" name="tenancyId" value={tenancyId} />
+            <RecordSubmitButton pendingLabel="Saving…" variant="secondary">Accept counter</RecordSubmitButton>
+          </RenewalForm>
+        )}
+        {latestOffer && canSend && latestOffer.party === "LANDLORD" && latestOffer.status === "SENT" && !latestOffer.sentToTenant && (
+          <RenewalForm save={sendOfferToTenantAction}>
+            <input type="hidden" name="offerId" value={latestOffer.id} />
+            <input type="hidden" name="tenancyId" value={tenancyId} />
+            <RecordSubmitButton pendingLabel="Queuing…">Send to tenant</RecordSubmitButton>
+          </RenewalForm>
+        )}
+      </section>
+
+      {canPropose ? (
+        <section className="border-t border-rule pt-6">
+          <SheetHeading>{risk.nextAction.code === "REVIEW_COUNTER" ? "Respond to tenant counter" : "Prepare renewal terms"}</SheetHeading>
+          <SheetNote className="mb-4">Saving creates a permanent version and replaces the previous open proposal.</SheetNote>
+          <RenewalForm save={proposeOfferAction} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <input type="hidden" name="renewalCaseId" value={risk.renewalCase.id} />
+            <input type="hidden" name="tenancyId" value={tenancyId} />
+            <RecordField label="Party">
+              <select name="party" className={recordInputClass} defaultValue="LANDLORD">
+                <option value="LANDLORD">Landlord proposal</option>
+                <option value="TENANT">Tenant counter</option>
+              </select>
+            </RecordField>
+            <RecordField label="Annual rent (AED)">
+              <input name="annualRent" type="number" min="1" step="1" required className={recordInputClass} />
+            </RecordField>
+            <RecordField label="Payment schedule">
+              <input name="paymentSchedule" required className={recordInputClass} placeholder="4 cheques" />
+            </RecordField>
+            <RecordField label="Method">
+              <input name="paymentMethod" className={recordInputClass} placeholder="Cheque" />
+            </RecordField>
+            <div className="sm:col-span-2 xl:col-span-4">
+              <RecordSubmitButton pendingLabel="Saving…">Add terms version</RecordSubmitButton>
+            </div>
+          </RenewalForm>
+        </section>
+      ) : !canWrite && risk.nextAction.code === "PREPARE_TERMS" ? (
+        <ReadOnlyNote>Renewal terms are prepared by an authorized renewal operator. You can review every persisted version above.</ReadOnlyNote>
+      ) : null}
+
+      {risk.nextAction.code === "REVIEW_DELIVERY" && (
+        <Callout tone="gap" title="Proposal email failed" role="status">{risk.nextAction.reason}</Callout>
+      )}
+      {risk.nextAction.code === "AWAIT_TENANT" && (
+        <Callout tone="pending" title="Awaiting tenant response" role="status">
+          Email status · {latestOffer?.emailStatus ? deliveryLabel[latestOffer.emailStatus] : "Unconfirmed"}. No tenant response is recorded.
+        </Callout>
+      )}
+
+      {risk.nextAction.code === "COMPLETE_RENEWAL" && acceptedOffer &&
+        (blocked ? (
+          <Callout tone="pending">Owner approval of the accepted version is required before completion.</Callout>
+        ) : canDecide ? (
+          <CompleteRenewalForm risk={risk} tenancyId={tenancyId} acceptedOffer={acceptedOffer} />
+        ) : (
+          <ReadOnlyNote>Terms are accepted. A fiduciary or manager creates the successor tenancy and completion record.</ReadOnlyNote>
+        ))}
+
+      <section className="border-t border-rule pt-5">
+        <SheetHeading>Versioned terms history</SheetHeading>
         <SheetNote className="mb-4">
-          Current rent, frozen source ceiling estimate, proposed rent, and accepted rent remain separate records.
+          Each version keeps its original source details when available.
+          <span className="sm:hidden"> Scroll across for delivery status and the frozen source.</span>
         </SheetNote>
         {risk.offers.length === 0 ? (
           <Callout>No renewal terms are recorded yet.</Callout>
         ) : (
-          <RecordTable headers={["Version", "Party", "Annual rent", "Delivery / status", "Frozen source", "Action"]}>
+          <RecordTable label="Renewal offer history" headers={["Version", "Party", "Annual rent", "Delivery / status", "Frozen source"]}>
             {risk.offers.map((offer) => {
               const current = latestOffer?.id === offer.id;
               const note = cited.indexOf(offer) + 1;
@@ -517,10 +647,14 @@ function TermsView({
                     {offer.status === "ACCEPTED" && <div className="text-[11.5px] font-semibold text-onfile">accepted rent</div>}
                   </RecordCell>
                   <RecordCell>
-                    <Chip tone={OFFER_TONE[offer.status] ?? "neutral"}>{offer.status.toLowerCase()}</Chip>
+                    <Chip tone={offer.emailStatus === "FAILED" ? "gap" : OFFER_TONE[offer.status] ?? "neutral"}>
+                      {offer.status === "SENT"
+                        ? (offer.emailStatus ? deliveryLabel[offer.emailStatus] : offer.sentToTenant ? "Link created" : "Prepared")
+                        : offer.status.toLowerCase()}
+                    </Chip>
                     <div className="mt-1 text-[11.5px] text-ink-muted">
                       {offer.sentToTenantAt ? (
-                        <>Sent <span className="figure">{formatDubaiDateTime(offer.sentToTenantAt)}</span></>
+                        <>Link created <span className="figure">{formatDubaiDateTime(offer.sentToTenantAt)}</span></>
                       ) : offer.party === "LANDLORD" && offer.status === "SENT" ? (
                         "Prepared · not sent to tenant"
                       ) : (
@@ -545,27 +679,6 @@ function TermsView({
                     ) : (
                       <span className="text-ink-muted">No frozen citation</span>
                     )}
-                  </RecordCell>
-                  <RecordCell>
-                    <div className="flex flex-col items-start gap-2">
-                      {current && canAccept && offer.status === "COUNTERED" && (
-                        <form action={acceptOfferAction}>
-                          <input type="hidden" name="offerId" value={offer.id} />
-                          <input type="hidden" name="tenancyId" value={tenancyId} />
-                          <RecordButton type="submit" variant="secondary">Accept counter</RecordButton>
-                        </form>
-                      )}
-                      {current && canSend && offer.party === "LANDLORD" && offer.status === "SENT" && !offer.sentToTenant && (
-                        <form action={sendOfferToTenantAction}>
-                          <input type="hidden" name="offerId" value={offer.id} />
-                          <input type="hidden" name="tenancyId" value={tenancyId} />
-                          <RecordButton type="submit">Send to tenant</RecordButton>
-                        </form>
-                      )}
-                      {current && ownerContactId && canDecide && ["SEND_OFFER", "REVIEW_COUNTER"].includes(risk.nextAction.code) && (
-                        <RequestOwnerApprovalForm offerId={offer.id} tenancyId={tenancyId} contactId={ownerContactId} />
-                      )}
-                    </div>
                   </RecordCell>
                 </tr>
               );
@@ -600,50 +713,6 @@ function TermsView({
           </div>
         )}
       </section>
-
-      {canPropose ? (
-        <section className="border-t border-rule pt-6">
-          <SheetHeading>{risk.nextAction.code === "REVIEW_COUNTER" ? "Respond to tenant counter" : "Prepare renewal terms"}</SheetHeading>
-          <SheetNote className="mb-4">Adding terms creates a new immutable version and supersedes the prior open version.</SheetNote>
-          <form action={proposeOfferAction} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <input type="hidden" name="renewalCaseId" value={risk.renewalCase.id} />
-            <input type="hidden" name="tenancyId" value={tenancyId} />
-            <RecordField label="Party">
-              <select name="party" className={recordInputClass} defaultValue="LANDLORD">
-                <option value="LANDLORD">Landlord proposal</option>
-                <option value="TENANT">Tenant counter</option>
-              </select>
-            </RecordField>
-            <RecordField label="Annual rent (AED)">
-              <input name="annualRent" type="number" min="1" step="1" required className={recordInputClass} />
-            </RecordField>
-            <RecordField label="Payment schedule">
-              <input name="paymentSchedule" required className={recordInputClass} placeholder="4 cheques" />
-            </RecordField>
-            <RecordField label="Method">
-              <input name="paymentMethod" className={recordInputClass} placeholder="Cheque" />
-            </RecordField>
-            <div className="sm:col-span-2 lg:col-span-4">
-              <RecordButton type="submit">Add terms version</RecordButton>
-            </div>
-          </form>
-        </section>
-      ) : !canWrite && risk.nextAction.code === "PREPARE_TERMS" ? (
-        <ReadOnlyNote>Renewal terms are prepared by an authorized renewal operator. You can review every persisted version above.</ReadOnlyNote>
-      ) : null}
-
-      {risk.nextAction.code === "AWAIT_TENANT" && (
-        <Callout tone="pending" title="Awaiting tenant response" role="status">
-          The current proposal was delivered. This is a waiting state, not an operator mutation.
-        </Callout>
-      )}
-
-      {risk.nextAction.code === "COMPLETE_RENEWAL" && acceptedOffer &&
-        (canDecide ? (
-          <CompleteRenewalForm risk={risk} tenancyId={tenancyId} acceptedOffer={acceptedOffer} />
-        ) : (
-          <ReadOnlyNote>Terms are accepted. A fiduciary or manager creates the successor tenancy and completion record.</ReadOnlyNote>
-        ))}
     </div>
   );
 }
@@ -658,43 +727,48 @@ function CompleteRenewalForm({
   acceptedOffer: RenewalRisk["offers"][number];
 }) {
   const t = risk.tenancy;
-  const successorStart = new Date(t.endDate.getTime() + 86_400_000);
-  const successorEnd = new Date(Date.UTC(successorStart.getUTCFullYear() + 1, successorStart.getUTCMonth(), successorStart.getUTCDate()));
-  const match = acceptedOffer.paymentSchedule.match(/\d+/);
-  const chequeCount = match && Number(match[0]) <= 12 ? match[0] : "";
+  const { startDate, endDate } = successorDates(new Date(t.endDate.getTime() + 86_400_000), acceptedOffer);
+  const chequeCount = agreedChequeCount(acceptedOffer);
+  const fixedEnd = Boolean(acceptedOffer.proposedEndDate || acceptedOffer.termMonths);
   return (
     <section className="border-t border-rule pt-6">
       <SheetHeading>Complete renewal</SheetHeading>
-      <SheetNote className="mb-4">
-        Accepted rent <Figure amount={acceptedOffer.annualRent} /> is a persisted agreement, separate from the calculated ceiling estimate.
-      </SheetNote>
-      <form action={mintRenewedTenancyAction} className="space-y-4">
+      <div className="my-4 border-l-2 border-onfile bg-onfile-tint px-4 py-3">
+        <div className="text-xs font-medium text-onfile">Accepted offer · v{acceptedOffer.version}</div>
+        <div className="mt-1 break-words text-sm text-ink">
+          <Figure amount={acceptedOffer.annualRent} /> per year · {acceptedOffer.paymentSchedule}
+          {!chequeCount && acceptedOffer.paymentMethod && <> · {acceptedOffer.paymentMethod}</>}
+        </div>
+      </div>
+      <RenewalForm save={mintRenewedTenancyAction} className="space-y-4">
         <input type="hidden" name="renewalCaseId" value={risk.renewalCase!.id} />
         <input type="hidden" name="tenancyId" value={tenancyId} />
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <input type="hidden" name="acceptedOfferId" value={acceptedOffer.id} />
+        <div className="grid gap-4 sm:grid-cols-2">
           <RecordField label="Successor start" required>
-            <input name="startDate" type="date" required defaultValue={isoDate(successorStart)} className={recordInputClass} />
+            <input name="startDate" type="date" required readOnly={Boolean(acceptedOffer.proposedStartDate || acceptedOffer.termMonths)}
+              defaultValue={isoDate(startDate)} className={recordInputClass} />
           </RecordField>
           <RecordField label="Successor end" required>
-            <input name="endDate" type="date" required defaultValue={isoDate(successorEnd)} className={recordInputClass} />
-          </RecordField>
-          <RecordField label="Accepted annual rent (AED)" required>
-            <input name="annualRent" type="number" min="1" step="1" required defaultValue={acceptedOffer.annualRent} className={recordInputClass} />
-          </RecordField>
-          <RecordField label="Payment terms (optional)">
-            <input name="paymentTermsNote" className={recordInputClass} placeholder="e.g. 4 cheques" />
-          </RecordField>
-          <RecordField label="Generate cheques (count)">
-            <input name="chequeCount" type="number" min="0" max="12" defaultValue={chequeCount} className={recordInputClass} />
+            <input name="endDate" type="date" required readOnly={fixedEnd}
+              defaultValue={isoDate(endDate)} className={recordInputClass} />
           </RecordField>
         </div>
+        {chequeCount ? (
+          <label className="flex items-center gap-2 text-sm text-ink">
+            <input name="chequeCount" type="checkbox" value={chequeCount} defaultChecked />
+            Generate {chequeCount} {chequeCount === 1 ? "cheque" : "evenly spaced cheques"} for this term
+          </label>
+        ) : (
+          <SheetNote>The agreed payment terms will be saved. Record the payment schedule manually after creation.</SheetNote>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           <RecordSubmitButton pendingLabel="Completing…">Create successor tenancy</RecordSubmitButton>
           <span className="text-[12.5px] text-ink-muted">
-            Creates one successor tenancy and one renewal-completed evidence event. Existing service and concurrency guards remain authoritative.
+            Creates the next tenancy from these accepted terms and records the renewal receipt.
           </span>
         </div>
-      </form>
+      </RenewalForm>
     </section>
   );
 }
@@ -715,7 +789,7 @@ function EvidenceView({
   canExportEvidence: boolean;
 }) {
   return (
-    <div className="space-y-6">
+    <div id="active-task" tabIndex={-1} className="scroll-mt-6 space-y-6">
       {successor && (
         <Callout tone="onfile" title="Renewal complete">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -771,7 +845,8 @@ function DetailsView({
 }) {
   const t = risk.tenancy;
   const position = risk.position;
-  const gateNear = !risk.gatePassed && risk.daysToGate <= 30;
+  const gateClosed = Boolean(successor || risk.currentNotice?.status === "SERVED");
+  const gateNear = !gateClosed && !risk.gatePassed && risk.daysToGate <= 30;
   return (
     <div className="space-y-8">
       <section>
@@ -787,8 +862,8 @@ function DetailsView({
           <KeyDate label="Renewal date" value={formatDubaiDate(risk.renewalDate)} note="new term begins" />
           <KeyDate
             label="Window remaining"
-            value={risk.gatePassed ? "Gate passed" : `${risk.daysToGate} days`}
-            note="to the recorded notice gate"
+            value={gateClosed ? "Closed" : risk.gatePassed ? "Gate passed" : `${risk.daysToGate} days`}
+            note={gateClosed ? (successor ? "renewal completed" : "notice served") : "to the recorded notice gate"}
             tone={gateNear ? "gate" : "neutral"}
           />
         </dl>
@@ -838,7 +913,7 @@ function DetailsView({
         <SheetNote className="mb-3">
           Seneschal owns the software, workflow, and record. Regulated execution remains with an appropriately authorized party.
         </SheetNote>
-        <RecordTable headers={["Layer", "Responsible"]}>
+        <RecordTable label="Renewal responsibilities" headers={["Layer", "Responsible"]}>
           <WhoRow layer="Source capture and rule-based estimate" owner="Authorized renewal operator" />
           <WhoRow layer="Workflow, documents, and evidence record" owner="Seneschal" />
           <WhoRow layer="Notice decision and service" owner="Decision-authorized fiduciary / manager" />

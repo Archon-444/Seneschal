@@ -37,13 +37,17 @@ export interface ExhibitInput {
   successor: { startDate: Date; createdAt: Date } | null;
 }
 
-const CLEARED: PaymentStatus[] = ["CLEARED", "DEPOSITED", "RECEIVED"];
+export function paymentClearance(payments: ExhibitInput["payments"]) {
+  const live = payments.filter((payment) => payment.status !== "CANCELLED");
+  const cleared = live.filter((payment) => payment.status === "CLEARED").length;
+  return { live, cleared, summary: `${cleared} of ${live.length} cleared` };
+}
+
 const PROBLEM: PaymentStatus[] = ["BOUNCED", "LATE"];
 
 export function buildExhibitBundle(input: ExhibitInput): Exhibit[] {
-  const live = input.payments.filter((payment) => payment.status !== "CANCELLED");
-  const cleared = live.filter((payment) => CLEARED.includes(payment.status)).length;
-  const problem = live.some((payment) => PROBLEM.includes(payment.status));
+  const { live, cleared, summary } = paymentClearance(input.payments);
+  const problems = live.filter((payment) => PROBLEM.includes(payment.status)).length;
 
   const accepted = input.offers.find((offer) => offer.status === "ACCEPTED") ?? null;
   const counter = [...input.offers].reverse().find((offer) => offer.party === "TENANT" && offer.status === "COUNTERED") ?? null;
@@ -61,13 +65,13 @@ export function buildExhibitBundle(input: ExhibitInput): Exhibit[] {
   const cheques: Exhibit =
     live.length === 0
       ? { letter: "C", title: "Cheques", state: "NOT_YET", note: "no schedule recorded", view: "details" }
-      : problem
-        ? { letter: "C", title: "Cheques", state: "GAP", note: `${cleared} of ${live.length} cleared · one needs attention`, view: "details" }
+      : problems
+        ? { letter: "C", title: "Cheques", state: "GAP", note: `${summary} · ${problems === 1 ? "one needs" : problems + " need"} attention`, view: "details" }
         : {
             letter: "C",
             title: "Cheques",
             state: cleared === live.length ? "ON_FILE" : "IN_PROGRESS",
-            note: `${cleared} of ${live.length} cleared`,
+            note: summary,
             view: "details",
           };
 
@@ -84,7 +88,7 @@ export function buildExhibitBundle(input: ExhibitInput): Exhibit[] {
         ? { letter: "E", title: "Notice", state: "IN_PROGRESS", note: "awaiting proof", view: "case" }
         : input.gate === "MISSED"
           ? { letter: "E", title: "Notice", state: "GAP", note: "not served before the gate", view: "case" }
-          : { letter: "E", title: "Notice", state: "NOT_YET", note: "not served yet", view: "case" };
+          : { letter: "E", title: "Notice", state: "NOT_YET", note: input.gate === "CLOSED" ? "no service recorded" : "not served yet", view: "case" };
 
   const offer: Exhibit = accepted
     ? { letter: "F", title: "Offer and answer", state: "ON_FILE", note: "agreed", amount: accepted.annualRent, view: "terms" }

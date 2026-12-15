@@ -16,21 +16,21 @@ export default async function ImportsPage() {
     <>
       <PageHeader
         title="Import & extract"
-        subtitle="Scan a contract or Ejari to propose a new tenancy — landlord, tenant, asset and term. Nothing reaches trusted records without your confirmation."
+        subtitle="Review extracted fields or CSV rows before adding them to the tenancy record."
       />
 
-      <ol className="mb-8 max-w-3xl space-y-2 text-sm text-navy-700">
+      <ol className="mb-6 max-w-3xl space-y-2 text-sm text-navy-700 [&>li]:flex [&>li]:items-baseline">
         <li>
           <span className="figure text-xs text-navy-700">1</span>
-          <span className="ml-2">Upload the tenancy contract or Ejari (extract is on by default).</span>
+          <span className="ml-2">Upload a tenancy contract or Ejari certificate.</span>
         </li>
         <li>
           <span className="figure text-xs text-navy-700">2</span>
-          <span className="ml-2">Review the proposed landlord and tenant — match someone already on file, or take them as new contacts.</span>
+          <span className="ml-2">Match the landlord and tenant to existing contacts or add them as new contacts.</span>
         </li>
         <li>
           <span className="figure text-xs text-navy-700">3</span>
-          <span className="ml-2">Confirm. That writes the property, tenancy, parties, cheques and deadlines together.</span>
+          <span className="ml-2">Confirm the property, tenancy, cheques and deadlines together.</span>
         </li>
       </ol>
       <p className="mb-6 max-w-3xl text-xs text-muted">
@@ -41,13 +41,11 @@ export default async function ImportsPage() {
         .
       </p>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <Card className="min-w-0">
           <h2 className="mb-3 text-[15px] font-semibold text-navy-900">Extract from document (OCR)</h2>
           <p className="mb-3 text-xs text-navy-500">
-            Upload a contract or Ejari certificate. The model proposes landlord, tenant, unit and
-            term with per-field confidence; you review every field — and decide whether each party
-            is new or already in the directory — before commit.
+            Check the suggested values and confidence for each field before confirming.
           </p>
           <UploadForm
             scopeType="WORKSPACE"
@@ -58,11 +56,10 @@ export default async function ImportsPage() {
             defaultKind="TENANCY_CONTRACT"
           />
         </Card>
-        <Card>
-          <h2 className="mb-3 text-[15px] font-semibold text-navy-900">Excel / CSV import</h2>
+        <Card className="min-w-0">
+          <h2 className="mb-3 text-[15px] font-semibold text-navy-900">CSV import</h2>
           <p className="mb-2 text-xs text-navy-500">
-            Column headers must match the template exactly — there is no mapping step. Rows are
-            staged into a batch for per-row review before anything commits.
+            Export spreadsheets as CSV with these exact column names. You can review each row before saving.
           </p>
           <div className="mb-3 flex flex-wrap gap-1">
             {[
@@ -88,9 +85,9 @@ export default async function ImportsPage() {
               </code>
             ))}
           </div>
-          <form action={importCsvAction} className="flex items-end gap-3">
+          <form action={importCsvAction} className="flex flex-wrap items-end gap-3 [&>label]:min-w-0 [&>label]:max-w-full [&>label]:flex-[1_1_15rem]">
             <Field label="CSV file">
-              <input type="file" name="file" accept=".csv" required className="text-sm" />
+              <input type="file" name="file" accept=".csv" required className="block w-full min-w-0 max-w-full text-sm" />
             </Field>
             <Button type="submit" variant="secondary">Upload CSV</Button>
           </form>

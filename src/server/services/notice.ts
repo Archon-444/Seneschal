@@ -4,7 +4,8 @@ import { type AuthzContext, AuthzError, assertSameWorkspace, require_ } from "..
 import { recordAudit } from "../audit";
 import { recordEvidence } from "../evidence";
 import { getTenancy, setTenancyStatus } from "./tenancies";
-import { evaluateRenewalRisk } from "./risk";
+import { settleRenewalDeadlines } from "./deadlines";
+import { evaluateRenewalRisk, evaluateRiskForTenancy } from "./risk";
 
 // Notice service (PR6 Stage-2). The landlord's change/renewal notice was
 // previously implicit on RenewalCase.noticeServedAt/noticeDocId; this surface
@@ -135,8 +136,8 @@ async function markNoticeServed(
 ) {
   const docId = input.docId ?? notice.docId;
   const evidenceForm = input.docId ? "DOCUMENT" : input.serviceRef ? "DELIVERY_REF" : "ATTESTATION";
-  await prisma.$transaction([
-    prisma.notice.update({
+  await prisma.$transaction(async (tx) => {
+    await tx.notice.update({
       where: { id: notice.id },
       data: {
         status: "SERVED",
@@ -149,12 +150,14 @@ async function markNoticeServed(
         attestedById: input.attestation ? ctx.userId : null,
         attestedAt: input.attestation ? input.servedAt : null,
       },
-    }),
-    prisma.renewalCase.update({
+    });
+    await tx.renewalCase.update({
       where: { id: rc.id },
       data: { status: "NOTICE_SERVED", noticeServedAt: input.servedAt, noticeDocId: docId },
-    }),
-  ]);
+    });
+    await settleRenewalDeadlines(tx, ctx.workspaceId, rc.tenancyId, "SERVED");
+    await evaluateRiskForTenancy(rc.tenancyId, tx);
+  });
   if (tenancyStatus === "ACTIVE" || tenancyStatus === "RENEWAL_DUE") {
     await setTenancyStatus(ctx, rc.tenancyId, "NOTICE_SERVED");
   }

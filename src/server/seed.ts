@@ -828,18 +828,7 @@ export async function runSeed(opts?: { adminEmail?: string; shiftDays?: number }
   await seatSoleMembership(workspace.id, absenteeUser.id, "CLIENT_VIEWER", { clientPrincipalId: alNoor.id });
   memberLogins.push({ email: "absentee-owner@example.com", role: "CLIENT_VIEWER", home: homeFor("CLIENT_VIEWER") });
 
-  const absenteeContact = await findOrCreate(
-    () => prisma.contact.findFirst({ where: { workspaceId: workspace.id, email: "absentee-owner@example.com" } }),
-    () =>
-      prisma.contact.create({
-        data: {
-          workspaceId: workspace.id,
-          kind: "OWNER",
-          name: "Layla Al Noor",
-          email: "absentee-owner@example.com",
-        },
-      }),
-  );
+  // Sign-off belongs to the recorded Marina owner. Portfolio access alone grants no authority.
   await findOrCreate(
     () =>
       prisma.approval.findFirst({
@@ -851,7 +840,7 @@ export async function runSeed(opts?: { adminEmail?: string; shiftDays?: number }
           workspaceId: workspace.id,
           subjectType: "offer",
           subjectId: renewalOffer.id,
-          requestedOfContactId: absenteeContact.id,
+          requestedOfContactId: owner.id,
           payloadHash: sha256Hex(JSON.stringify(offerApprovalSnapshot(renewalOffer, marina))),
         },
       }),
@@ -861,7 +850,7 @@ export async function runSeed(opts?: { adminEmail?: string; shiftDays?: number }
     purpose: "APPROVAL",
     scopeType: "OFFER",
     scopeId: renewalOffer.id,
-    contactId: absenteeContact.id,
+    contactId: owner.id,
     createdById: operator.id,
     maxUses: 1,
   });

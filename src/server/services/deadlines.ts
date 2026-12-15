@@ -13,6 +13,8 @@ import { chequeDue, contractExpiry, noticeGate, renewalDate, toUtcDateOnly, type
 
 type Db = Prisma.TransactionClient;
 
+const renewalKinds: DeadlineKind[] = ["NOTICE_GATE", "CONTRACT_EXPIRY", "RENEWAL_DATE", "TENANT_RESPONSE_DUE"];
+
 function computedFrom(calc: CalcResult): Prisma.InputJsonValue {
   return { rule: `${calc.rule}_${calc.version}`, inputs: calc.inputs } as Prisma.InputJsonValue;
 }
@@ -37,6 +39,7 @@ async function upsertDeadline(
       tenancyId: args.tenancyId,
       kind: args.kind,
       status: "OPEN",
+      NOT: { computedFrom: { path: ["rule"], equals: "manual" } },
       ...(args.discriminator
         ? { computedFrom: { path: ["discriminator"], equals: args.discriminator } }
         : {}),
@@ -64,6 +67,22 @@ async function upsertDeadline(
   });
 }
 
+/** Only retire generated tasks. A manual reminder can share the same kind.
+ * Completion without proof cancels a gate, it never certifies service. */
+export async function settleRenewalDeadlines(
+  db: Db, workspaceId: string, tenancyId: string, outcome: "SERVED" | "RENEWED",
+) {
+  // scope-audit: scoped lifecycle transition for the caller's authorized tenancy.
+  return db.deadline.updateMany({
+    where: {
+      workspaceId, tenancyId, status: "OPEN",
+      kind: outcome === "SERVED" ? "NOTICE_GATE" : { in: renewalKinds },
+      NOT: { computedFrom: { path: ["rule"], equals: "manual" } },
+    },
+    data: { status: outcome === "SERVED" ? "DONE" : "CANCELLED" },
+  });
+}
+
 /** Recompute all deadlines for a tenancy from its current state. */
 export async function regenerateDeadlinesForTenancy(tenancyId: string, db: Db = prisma) {
   // scope-audit: system derivation. Callers (createTenancy, setPaymentSchedule,
@@ -71,7 +90,7 @@ export async function regenerateDeadlinesForTenancy(tenancyId: string, db: Db = 
   // tenancy's own deadlines and touches nothing outside it.
   const tenancy = await db.tenancy.findUnique({
     where: { id: tenancyId },
-    include: { paymentItems: true },
+    include: { paymentItems: true, successor: { select: { id: true } } },
   });
   if (!tenancy) throw new Error(`Tenancy ${tenancyId} not found`);
 
@@ -89,14 +108,23 @@ export async function regenerateDeadlinesForTenancy(tenancyId: string, db: Db = 
     propertyId: tenancy.propertyId,
   };
   const gate = noticeGate(tenancy.endDate, tenancy.noticePeriodDays);
-  await upsertDeadline(db, { ...base, kind: "NOTICE_GATE", calc: gate });
-  await upsertDeadline(db, { ...base, kind: "CONTRACT_EXPIRY", calc: contractExpiry(tenancy.endDate) });
-  await upsertDeadline(db, { ...base, kind: "RENEWAL_DATE", calc: renewalDate(tenancy.endDate) });
+  const served = await db.renewalCase.findFirst({
+    where: { workspaceId: tenancy.workspaceId, tenancyId, noticeServedAt: { not: null }, archivedAt: null },
+    select: { id: true },
+  });
+  if (served) await settleRenewalDeadlines(db, tenancy.workspaceId, tenancyId, "SERVED");
+  if (tenancy.successor) {
+    await settleRenewalDeadlines(db, tenancy.workspaceId, tenancyId, "RENEWED");
+  } else {
+    if (!served) await upsertDeadline(db, { ...base, kind: "NOTICE_GATE", calc: gate });
+    await upsertDeadline(db, { ...base, kind: "CONTRACT_EXPIRY", calc: contractExpiry(tenancy.endDate) });
+    await upsertDeadline(db, { ...base, kind: "RENEWAL_DATE", calc: renewalDate(tenancy.endDate) });
+  }
 
   // cache for list views; authoritative rows live in Deadline
   await db.tenancy.update({ where: { id: tenancy.id }, data: { noticeGateAt: gate.date } });
 
-  const activeItems = tenancy.paymentItems.filter((i) => i.status !== "CANCELLED");
+  const activeItems = tenancy.paymentItems.filter((i) => i.status !== "CANCELLED" && i.status !== "CLEARED");
   for (const item of activeItems) {
     await upsertDeadline(db, {
       ...base,
@@ -105,15 +133,17 @@ export async function regenerateDeadlinesForTenancy(tenancyId: string, db: Db = 
       discriminator: item.id,
     });
   }
-  // cancel cheque deadlines whose payment item disappeared or was cancelled
+  // Retire terminal or removed payment items without reopening settled cheques.
   const chequeDeadlines = await db.deadline.findMany({
     where: { tenancyId, kind: "CHEQUE_DUE", status: "OPEN" },
   });
-  const liveIds = new Set(activeItems.map((i) => i.id));
+  const byId = new Map(tenancy.paymentItems.map((item) => [item.id, item.status]));
   for (const d of chequeDeadlines) {
     const disc = (d.computedFrom as { discriminator?: string } | null)?.discriminator;
-    if (disc && !liveIds.has(disc)) {
-      await db.deadline.update({ where: { id: d.id }, data: { status: "CANCELLED" } });
+    if (!disc) continue;
+    const status = byId.get(disc);
+    if (!status || status === "CANCELLED" || status === "CLEARED") {
+      await db.deadline.update({ where: { id: d.id }, data: { status: status === "CLEARED" ? "DONE" : "CANCELLED" } });
     }
   }
 }
@@ -183,6 +213,27 @@ export interface DeadlineFilters {
   to?: Date;
 }
 
+/** Old cases may still carry open tasks until the tenancy is regenerated.
+ * Filter only already-scoped candidates, without rewriting historical records. */
+export async function excludeSettledRenewals<T extends { tenancyId: string | null; kind: DeadlineKind; computedFrom: unknown }>(
+  workspaceId: string, rows: T[],
+): Promise<T[]> {
+  const candidates = rows.filter((row) => row.tenancyId && renewalKinds.includes(row.kind) && !isManualDeadline(row));
+  if (!candidates.length) return rows;
+  // scope-audit: one batch for tenancy IDs from an authorized list or workspace job.
+  const cases = await prisma.renewalCase.findMany({
+    where: {
+      workspaceId, tenancyId: { in: [...new Set(candidates.map((row) => row.tenancyId!))] }, archivedAt: null,
+      OR: [{ noticeServedAt: { not: null } }, { renewedTenancyId: { not: null } }],
+    },
+    select: { tenancyId: true, renewedTenancyId: true },
+  });
+  const renewed = new Set(cases.filter((rc) => rc.renewedTenancyId).map((rc) => rc.tenancyId));
+  const settled = new Set(cases.map((rc) => rc.tenancyId));
+  return rows.filter((row) => !row.tenancyId || !renewalKinds.includes(row.kind) || isManualDeadline(row) ||
+    !(row.kind === "NOTICE_GATE" ? settled : renewed).has(row.tenancyId));
+}
+
 export async function listDeadlines(ctx: AuthzContext, filters?: DeadlineFilters) {
   require_(ctx, "deadlines.read");
   // Scope by the deadline's own property/tenancy (so manual, standalone deadlines
@@ -201,7 +252,7 @@ export async function listDeadlines(ctx: AuthzContext, filters?: DeadlineFilters
       base.OR = [{ propertyId: { in: ids.propertyIds } }, { tenancyId: { in: ids.tenancyIds } }];
     }
   }
-  return prisma.deadline.findMany({
+  const deadlines = await prisma.deadline.findMany({
     where: {
       ...base,
       status: "OPEN",
@@ -214,6 +265,7 @@ export async function listDeadlines(ctx: AuthzContext, filters?: DeadlineFilters
     orderBy: { dueAt: "asc" },
     include: { tenancy: { include: { property: true } } },
   });
+  return excludeSettledRenewals(ctx.workspaceId, deadlines);
 }
 
 /** Display label for a deadline — manual entries carry a title in computedFrom. */

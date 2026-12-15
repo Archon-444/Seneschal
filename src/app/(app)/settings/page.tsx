@@ -1,8 +1,12 @@
+import { hasCapability } from "@/server/authz";
+import { renewalApprovalRequired } from "@/server/services/workspace";
+import { RenewalPolicy } from "./RenewalPolicy";
 import { requireCtx } from "@/server/auth/request";
 import { getMyProfile } from "@/server/services/profile";
 import { getMyNotificationPreferences } from "@/server/services/notifications";
 import { Button, Card, Field, PageHeader, inputClass } from "@/components/ui";
-import { updateNotificationPrefsAction, updateProfileAction } from "./actions";
+import { PreferencesForm } from "./PreferencesForm";
+import { updateProfileAction } from "./actions";
 
 const CATEGORY_LABEL: Record<string, string> = {
   DEADLINES: "Deadlines & notice gates",
@@ -47,6 +51,13 @@ export default async function SettingsPage() {
         </Card>
       </div>
 
+      {hasCapability(ctx, "workspace.configure") && (
+        <div id="renewal-approval" className="mb-8 max-w-2xl scroll-mt-20">
+          <h2 className="mb-3 text-[15px] font-semibold text-navy-900">Workspace renewal policy</h2>
+          <Card><RenewalPolicy required={await renewalApprovalRequired(ctx)} /></Card>
+        </div>
+      )}
+
       <div id="notifications" className="max-w-2xl scroll-mt-20">
         <h2 className="font-semibold mb-1 text-lg text-navy-900">Notifications</h2>
         <p className="mb-3 text-sm text-muted">
@@ -54,37 +65,43 @@ export default async function SettingsPage() {
           a bounced cheque or the 72-hour notice window — are emailed immediately whatever you pick here.
         </p>
         <Card>
-          <form action={updateNotificationPrefsAction}>
-            <div className="flex items-center gap-3 border-b border-line pb-2 text-[12px] font-medium text-muted">
+          <PreferencesForm>
+            <div className="hidden items-center gap-3 border-b border-line pb-2 sm:flex text-[12px] font-medium text-muted">
               <div className="flex-1">Alert</div>
               <div className="w-14 text-center">In-app</div>
               <div className="w-44">Email</div>
             </div>
             {prefs.map((p) => (
-              <div key={p.category} className="flex items-center gap-3 border-b border-line py-3 last:border-0">
+              <div key={p.category} className="grid grid-cols-[1fr_auto] items-center gap-3 border-b border-line py-3 sm:flex last:border-0">
                 <div className="flex-1 text-sm font-medium text-navy-900">{CATEGORY_LABEL[p.category] ?? p.category}</div>
-                <div className="flex w-14 justify-center">
+                <label className="flex min-h-11 items-center justify-center gap-2 sm:min-h-0 sm:w-14">
+                  <span className="sm:hidden">In-app</span>
                   <input
                     type="checkbox"
                     name={`inapp_${p.category}`}
                     defaultChecked={p.inAppEnabled}
-                    aria-label={`Show ${CATEGORY_LABEL[p.category] ?? p.category} in the bell`}
+                    aria-label={`In-app alerts for ${CATEGORY_LABEL[p.category] ?? p.category}`}
                     className="h-4 w-4 accent-navy-900"
                   />
-                </div>
-                <select name={`cadence_${p.category}`} defaultValue={p.cadence} className={`${inputClass} w-44`}>
-                  {CADENCES.map((c) => (
-                    <option key={c} value={c}>
-                      {CADENCE_LABEL[c]}
-                    </option>
-                  ))}
-                </select>
+                </label>
+                <label className="col-span-2 flex items-center gap-3 sm:w-44">
+                  <span className="sm:hidden">Email</span>
+                  <select
+                    aria-label={`Email frequency for ${CATEGORY_LABEL[p.category] ?? p.category}`}
+                    name={`cadence_${p.category}`}
+                    defaultValue={p.cadence}
+                    className={`${inputClass} min-w-0 flex-1 max-sm:min-h-11`}
+                  >
+                    {CADENCES.map((c) => (
+                      <option key={c} value={c}>
+                        {CADENCE_LABEL[c]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
             ))}
-            <div className="mt-4">
-              <Button type="submit">Save preferences</Button>
-            </div>
-          </form>
+          </PreferencesForm>
         </Card>
       </div>
     </>

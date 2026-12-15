@@ -43,6 +43,14 @@ describe("gateState", () => {
 });
 
 describe("buildLifeline", () => {
+  it("closes a superseded gate without inventing proof or erasing an earlier miss", () => {
+    const settled = { noticeServedAt: null, today: d("2026-11-01") };
+    const line = buildLifeline(marina({ ...settled, renewedAt: d("2026-10-16") }));
+    expect(line.gate.state).toBe("CLOSED");
+    expect(line.window.steps.find((step) => step.key === "gate")?.detail).toBe("renewed without recorded service");
+    expect(buildLifeline(marina({ ...settled, renewedAt: d("2026-10-18") })).gate.state).toBe("MISSED");
+  });
+
   it("reports the gate as met and how early the notice was served", () => {
     const line = buildLifeline(marina());
     expect(line.gate).toEqual({ at: d("2026-10-17"), state: "MET", days: 37 });
@@ -160,6 +168,22 @@ describe("buildExhibitBundle", () => {
       ...overrides,
     });
   }
+
+  it("keeps receipt, deposit and clearance distinct on the timeline and exhibit", () => {
+    const payments = (["RECEIVED", "DEPOSITED", "SCHEDULED", "CANCELLED"] as const).map((status, i) => ({
+      seq: i + 1, status, dueDate: d("2026-09-03"), amount: 18000,
+    }));
+    const line = buildLifeline(marina({ payments }));
+    expect(line.term.cheques.map((item) => item.label)).toEqual([
+      "Cheque 1 received", "Cheque 2 deposited", "Cheque 3 overdue",
+    ]);
+    expect(bundle({ payments })[2]).toMatchObject({ state: "IN_PROGRESS", note: "0 of 3 cleared" });
+    const bounced = [{ ...payments[1], status: "BOUNCED" as const }];
+    expect(buildLifeline(marina({ payments: bounced })).term.cheques[0].label).toBe("Cheque 2 bounced");
+    expect(bundle({ payments: bounced })[2]).toMatchObject({ state: "GAP", note: "0 of 1 cleared · one needs attention" });
+    expect(bundle({ payments: [{ status: "DEPOSITED" }] })[2].state).toBe("IN_PROGRESS");
+    expect(bundle({ payments: [{ status: "CLEARED" }] })[2]).toMatchObject({ state: "ON_FILE", note: "1 of 1 cleared" });
+  });
 
   it("files A to G in order, in the canvas example's states", () => {
     const exhibits = bundle();

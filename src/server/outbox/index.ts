@@ -41,6 +41,9 @@ export async function enqueue(
   });
 }
 
+/** Retrying the same payload cannot fix this rejection. */
+export class PermanentOutboxError extends Error {}
+
 const MAX_ATTEMPTS = 5;
 const LEASE_MS = 60_000; // a worker has one minute to finish a row or the lease expires
 
@@ -65,6 +68,7 @@ export interface OutboxEntry {
   topic: string;
   payload: unknown;
   attempts: number;
+  lockedUntil: Date | null;
   idempotencyKey: string | null;
 }
 
@@ -116,7 +120,7 @@ export async function dispatchPending(
     `;
     return tx.outbox.findMany({
       where: { id: { in: ids } },
-      select: { id: true, topic: true, payload: true, attempts: true, idempotencyKey: true },
+      select: { id: true, topic: true, payload: true, attempts: true, lockedUntil: true, idempotencyKey: true },
     });
   });
 
@@ -124,30 +128,43 @@ export async function dispatchPending(
   let processed = 0;
   for (const entry of claimed) {
     const handler = handlers[entry.topic];
+    // Only the current lease holder may finalize a job, including after a slow provider call.
+    const lease = { id: entry.id, status: "processing", lockedUntil: entry.lockedUntil };
     try {
       if (!handler) throw new Error(`No handler for topic ${entry.topic}`);
       await handler(entry.payload as Record<string, unknown>, { idempotencyKey: entry.idempotencyKey });
-      await prisma.outbox.update({
-        where: { id: entry.id },
+      await prisma.outbox.updateMany({
+        where: lease,
         // Terminal success: scrub any transient secret from the retained payload.
         data: { status: "dispatched", attempts: { increment: 1 }, lockedUntil: null, payload: scrubTerminalPayload(entry.payload) },
       });
     } catch (err) {
       const attempts = entry.attempts + 1;
-      const failed = attempts >= MAX_ATTEMPTS;
-      await prisma.outbox.update({
-        where: { id: entry.id },
-        data: {
-          status: failed ? "failed" : "pending",
-          attempts,
-          lockedUntil: null,
-          // exponential backoff: 1m, 2m, 4m, 8m
-          availableAt: new Date(Date.now() + 60_000 * 2 ** (attempts - 1)),
-          // Strip the transient secret only when this failure is terminal; a pending retry needs the body.
-          ...(failed ? { payload: scrubTerminalPayload(entry.payload) } : {}),
-        },
+      const failed = err instanceof PermanentOutboxError || attempts >= MAX_ATTEMPTS;
+      const payload = entry.payload as Record<string, unknown>;
+      await prisma.$transaction(async (tx) => {
+        const result = await tx.outbox.updateMany({
+          where: lease,
+          data: {
+            status: failed ? "failed" : "pending",
+            attempts,
+            lockedUntil: null,
+            ...(failed
+              ? { payload: scrubTerminalPayload(payload) }
+              : { availableAt: new Date(Date.now() + 60_000 * 2 ** (attempts - 1)) }),
+          },
+        });
+        if (result.count && failed && entry.topic === "notification.send" && typeof payload.messageId === "string") {
+          // Keep retries eligible and the digest fallback inactive until the job really ends.
+          await tx.notificationMessage.updateMany({
+            where: { id: payload.messageId, status: "QUEUED" },
+            data: { status: "FAILED" },
+          });
+        }
       });
-      console.error(`[outbox] ${entry.topic} attempt ${attempts} failed:`, err);
+      // Provider errors can echo recipient addresses and live links.
+      const reason = entry.topic !== "notification.send" || err instanceof PermanentOutboxError ? err : "temporary delivery error";
+      console.error(`[outbox] ${entry.topic} ${entry.id} attempt ${attempts} failed:`, reason);
     }
     processed++;
   }

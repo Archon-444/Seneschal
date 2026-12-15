@@ -1,8 +1,9 @@
-import type { DeadlineKind, PaymentStatus, ProofStatus } from "@prisma/client";
+import type { DeadlineKind, PaymentStatus, ProofStatus, ScopeType } from "@prisma/client";
 import { type AuthzContext, hasCapability } from "../authz";
 import { daysBetween, todayInDubai } from "../calculators/dates";
 import { activationStatus, dashboardKpis, upcomingWindow } from "./dashboard";
-import { deadlineLabel, deadlineNextAction, listDeadlines } from "./deadlines";
+import { deadlineLabel, deadlineNextAction, isManualDeadline, listDeadlines } from "./deadlines";
+import { deskAssignments, type DeskAssignment } from "./deskAssignments";
 import { listPayments } from "./payments";
 import { listProofRequests } from "./proofs";
 import { listRenewalPipeline, type PipelineRow } from "./renewals";
@@ -22,7 +23,16 @@ export type DeskGate = "OPEN" | "MISSED" | null;
 
 export interface DeskEntry {
   key: string;
-  /** What to do (mine) or what is outstanding (chasing). */
+  /** Undefined for readers without access to assignments. Null means no live agent. */
+  assignment?: DeskAssignment | null;
+  responsibleLayer?: string;
+  renewal?: {
+    propertyId: string;
+    currentRent: number;
+    renewalDate: Date;
+    approvalBlocked: boolean;
+  };
+  /** What to do (team) or what is outstanding (chasing). */
   label: string;
   reason: string;
   href: string;
@@ -47,7 +57,7 @@ export interface DeskInput {
     tenancyId: string | null;
     propertyId: string | null;
     computedFrom: unknown;
-    tenancy?: { property: { community: string; building?: string | null; unitNo: string | null } } | null;
+    tenancy?: { propertyId?: string; property: { community: string; building?: string | null; unitNo: string | null } } | null;
   }[];
   proofs: {
     id: string;
@@ -55,6 +65,8 @@ export interface DeskInput {
     status: ProofStatus;
     dueAt: Date | null;
     assignedContactName: string;
+    scopeType: ScopeType;
+    scopeId: string | null;
   }[];
   payments: {
     id: string;
@@ -68,7 +80,7 @@ export interface DeskInput {
 
 export interface DeskModel {
   /** Steps the workspace owes, most pressing first. */
-  mine: DeskEntry[];
+  team: DeskEntry[];
   /** Steps someone else owes us: tenants, contacts asked for proof. */
   chasing: DeskEntry[];
   /** Scheduled dates in the next 30 days that are not already a step above. */
@@ -101,7 +113,7 @@ function byPressure(a: DeskEntry, b: DeskEntry): number {
 export function buildDesk(input: DeskInput): DeskModel {
   const { today } = input;
   const days = (at: Date | null) => (at ? daysBetween(today, at) : null);
-  const mine: DeskEntry[] = [];
+  const team: DeskEntry[] = [];
   const chasing: DeskEntry[] = [];
   const ahead: DeskEntry[] = [];
 
@@ -117,6 +129,13 @@ export function buildDesk(input: DeskInput): DeskModel {
     const entry: DeskEntry = {
       key: `renewal:${row.tenancyId}`,
       label: action.label,
+      responsibleLayer: action.responsibleLayer,
+      renewal: {
+        propertyId: row.propertyId,
+        currentRent: row.currentRent,
+        renewalDate: row.renewalDate,
+        approvalBlocked: Boolean(action.approvalBlocked),
+      },
       reason: action.reason,
       href: action.href,
       subject: row.unit || "Unit",
@@ -129,14 +148,14 @@ export function buildDesk(input: DeskInput): DeskModel {
     if (TENANT_HOLDS.includes(action.code)) {
       chasing.push({ ...entry, label: "Response to renewal offer", party: "Tenant", gate: null, overdue: false });
     } else {
-      mine.push(entry);
+      team.push(entry);
     }
   }
 
   for (const deadline of input.deadlines) {
     // The pipeline already carries the renewal step for this tenancy, with its
     // canonical label; don't list the same gate twice.
-    if (deadline.tenancyId && renewalTenancies.has(deadline.tenancyId) && RENEWAL_KINDS.includes(deadline.kind)) continue;
+    if (!isManualDeadline(deadline) && deadline.tenancyId && renewalTenancies.has(deadline.tenancyId) && RENEWAL_KINDS.includes(deadline.kind)) continue;
     const next = deadlineNextAction(deadline);
     const d = days(deadline.dueAt) ?? 0;
     const entry: DeskEntry = {
@@ -151,7 +170,7 @@ export function buildDesk(input: DeskInput): DeskModel {
       overdue: d < 0,
       gate: deadline.kind === "NOTICE_GATE" ? (d < 0 ? "MISSED" : "OPEN") : null,
     };
-    (d < 0 ? mine : ahead).push(entry);
+    (d < 0 ? team : ahead).push(entry);
   }
 
   for (const proof of input.proofs) {
@@ -171,8 +190,9 @@ export function buildDesk(input: DeskInput): DeskModel {
         gate: null,
       });
     } else if (PROOF_IN.includes(proof.status)) {
-      mine.push({
+      team.push({
         key: `proof:${proof.id}`,
+        responsibleLayer: "Proof decision by an authorised reviewer",
         label: `Review proof: ${proof.title}`,
         reason: "Proof was returned and waits for a recorded decision.",
         href: `/proofs/${proof.id}`,
@@ -202,10 +222,18 @@ export function buildDesk(input: DeskInput): DeskModel {
     });
   }
 
-  mine.sort(byPressure);
+  team.sort(byPressure);
   chasing.sort(byPressure);
   ahead.sort(byPressure);
-  return { mine, chasing, ahead };
+  return { team, chasing, ahead };
+}
+
+export type DeskFilter = "team" | "mine" | "unassigned";
+
+export function filterDesk(desk: DeskModel, filter: DeskFilter): DeskModel {
+  if (filter === "team") return desk;
+  const match = (entry: DeskEntry) => filter === "mine" ? entry.assignment?.isMine : entry.assignment === null;
+  return { team: desk.team.filter(match), chasing: desk.chasing.filter(match), ahead: desk.ahead.filter(match) };
 }
 
 /** Everything the Desk shows for this caller, each source behind its own
@@ -226,10 +254,21 @@ export async function loadDesk(ctx: AuthzContext) {
       : Promise.resolve([]),
     can("clients.write") ? activationStatus(ctx) : Promise.resolve(null),
   ]);
+  const input = { today, pipeline, deadlines, proofs, payments };
+  const desk = buildDesk(input);
+  const assignments = await deskAssignments(ctx, input);
+  if (assignments) {
+    for (const entry of [...desk.team, ...desk.chasing, ...desk.ahead]) {
+      entry.assignment = assignments.get(entry.key) ?? null;
+    }
+  }
   return {
     today,
     kpis,
-    desk: buildDesk({ today, pipeline, deadlines, proofs, payments }),
+    desk,
+    showAssignments: assignments !== null,
+    canAssign: can("clients.assign"),
+    canReadProperties: can("properties.read"),
     activation,
     showTeamStep: can("members.read"),
     canReport: can("reports.read"),

@@ -42,8 +42,8 @@ test.describe("quarantine and shell boundaries", () => {
     const navigation = await page.locator("aside:visible nav").innerText();
     expect(navigation).not.toMatch(/Listings|Enquiries|Viewings|Passport/);
     for (const href of ["/enquiries", "/viewings"]) {
-      const response = await page.goto(href);
-      expect(response?.status(), href).toBe(404);
+      const response = await page.request.get(href, { maxRedirects: 0 });
+      expect(response.status(), href).toBe(404);
     }
   });
 });
@@ -55,8 +55,8 @@ for (const [storageState, href] of [
   test(`${href} is quarantined inside the matching persona shell`, async ({ browser, baseURL }) => {
     const context = await browser.newContext({ storageState, baseURL });
     const page = await context.newPage();
-    const response = await page.goto(href);
-    expect(response?.status()).toBe(404);
+    const response = await page.request.get(href, { maxRedirects: 0 });
+    expect(response.status()).toBe(404);
     await context.close();
   });
 }

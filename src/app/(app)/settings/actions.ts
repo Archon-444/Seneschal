@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import type { Cadence, NotificationCategory } from "@prisma/client";
 import { requireCtx } from "@/server/auth/request";
+import { setRenewalApprovalRequired } from "@/server/services/workspace";
 import { updateProfile } from "@/server/services/profile";
 import { setNotificationPreference } from "@/server/services/notifications";
 
@@ -27,4 +28,12 @@ export async function updateNotificationPrefsAction(formData: FormData) {
     await setNotificationPreference(ctx, category, cadence as Cadence, inAppEnabled);
   }
   revalidatePath("/settings");
+}
+
+export async function updateRenewalPolicyAction(_previous: boolean | null, formData: FormData) {
+  const ctx = await requireCtx();
+  const mode = formData.get("approval");
+  if (mode !== "required" && mode !== "optional") throw new Error("Select an approval rule.");
+  await setRenewalApprovalRequired(ctx, mode === "required");
+  return mode === "required";
 }

@@ -59,7 +59,7 @@ test.describe("operator visual contract", () => {
   for (const [name, href, marker] of [
     ["dashboard", "/dashboard", "Seneschal keeps the record"],
     ["renewal-pipeline", "/renewals", "Index-based position"],
-    ["evidence-record", "/evidence", "Fiduciary record"],
+    ["evidence-record", "/evidence", "matching events · newest first"],
     ["proof-requests-writer", "/proofs", "Proof requests"],
   ] as const) {
     test(`${name} visual`, async ({ page }) => {

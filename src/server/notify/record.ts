@@ -29,10 +29,11 @@ export interface RecordNotificationInput {
   db?: Prisma.TransactionClient;
 }
 
-export async function recordNotification(input: RecordNotificationInput): Promise<void> {
+export async function recordNotification(input: RecordNotificationInput) {
   const db = input.db ?? prisma;
   const recipients = [...new Set(input.recipientUserIds)];
-  if (recipients.length === 0) return;
+  const counts = { feedItems: recipients.length, emailsQueued: 0 };
+  if (recipients.length === 0) return counts;
 
   const category = categoryForTemplate(input.templateCode);
   if (!category) throw new Error(`No notification category for template ${input.templateCode}`);
@@ -77,6 +78,7 @@ export async function recordNotification(input: RecordNotificationInput): Promis
       },
       db,
     );
+    counts.emailsQueued++;
     // Link the feed item to its email row so a terminally-FAILED send can be
     // swept back into the next digest rather than lost.
     await db.notificationMessage.update({
@@ -84,4 +86,5 @@ export async function recordNotification(input: RecordNotificationInput): Promis
       data: { emailMessageId: email.id },
     });
   }
+  return counts;
 }

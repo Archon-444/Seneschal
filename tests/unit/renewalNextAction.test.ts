@@ -69,7 +69,14 @@ describe("deriveRenewalNextAction", () => {
     expect(action({ caseStatus: "DECLINED" }).code).toBe("NO_ACTION");
   });
 
-  it("uses one canonical tenancy workspace link", () => {
-    expect(action().href).toBe("/renewals/tenancy-1?view=case");
+  it("opens terms preparation directly in the same tenancy workspace", () => {
+    expect(action().code).toBe("PREPARE_TERMS");
+    expect(action().href).toBe("/renewals/tenancy-1?view=terms#active-task");
+  });
+
+  it("lands on the relevant task in the case, terms or evidence", () => {
+    expect(action({ hasIndex: false }).href).toBe("/renewals/tenancy-1?view=case#active-task");
+    expect(action({ hasAcceptedOffer: true }).href).toBe("/renewals/tenancy-1?view=terms#active-task");
+    expect(action({ caseStatus: "RENEWED" }).href).toBe("/renewals/tenancy-1?view=evidence#active-task");
   });
 });

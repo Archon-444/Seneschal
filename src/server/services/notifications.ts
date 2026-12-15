@@ -1,6 +1,6 @@
 import type { Cadence, NotificationCategory } from "@prisma/client";
 import { prisma } from "../db";
-import { type AuthzContext, AuthzError } from "../authz";
+import { type AuthzContext, AuthzError, require_ } from "../authz";
 import { defaultCadence } from "../notify/preferences";
 
 // In-app notification feed + preferences. A feed is SELF-DATA: the boundary is
@@ -97,4 +97,22 @@ export async function setNotificationPreference(
     create: { workspaceId: ctx.workspaceId, userId: ctx.userId, category, cadence, inAppEnabled },
     update: { cadence, inAppEnabled },
   });
+}
+
+/** Workspace operations only. Never surface addresses, private bodies, or provider data. */
+export async function deliveryOverview(ctx: AuthzContext) {
+  require_(ctx, "workspace.manage");
+  const external = {
+    workspaceId: ctx.workspaceId, direction: "OUTBOUND" as const, channel: { not: "INAPP" as const },
+  };
+  const failed = { ...external, status: "FAILED" as const };
+  const [queued, failureCount, failures] = await Promise.all([
+    prisma.notificationMessage.count({ where: { ...external, status: "QUEUED" } }),
+    prisma.notificationMessage.count({ where: failed }),
+    prisma.notificationMessage.findMany({
+      where: failed, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 20,
+      select: { id: true, createdAt: true, channel: true, templateCode: true },
+    }),
+  ]);
+  return { queued, failureCount, failures };
 }
