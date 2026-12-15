@@ -40,6 +40,11 @@ async function stableDates(page: Page) {
 
 /** The visual contract for one screen: stable dates, then masked. */
 async function snapshot(page: Page, name: string, options: { fullPage?: boolean } = {}) {
+  // Use the same glyph metrics across Linux font-hinting configurations.
+  // Scope this to the visual fixture, leaving the application CSS unchanged.
+  if (process.platform === "linux") {
+    await page.addStyleTag({ content: "* { text-rendering: geometricPrecision !important; }" });
+  }
   await stableDates(page);
   await expect(page).toHaveScreenshot(name, { ...options, mask: dynamicDateMasks(page) });
 }
