@@ -53,7 +53,7 @@ export async function requestResetAction(_prev: ResetRequestState, formData: For
   const ip = (h.get("x-forwarded-for") ?? "unknown").split(",")[0].trim() || "unknown";
   const rl = await consumeRateLimit(`reset-ip:${ip}`, RESET_IP_LIMIT, RESET_IP_WINDOW_MS);
   if (!rl.ok) return { error: "Too many attempts. Please wait a few minutes and try again." };
-  await requestPasswordReset(email);
+  await requestPasswordReset(email, h.get("origin"));
   await dispatchPending(handlers);
   return { ok: true };
 }

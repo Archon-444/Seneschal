@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeWorkspace, prisma, resetDb } from "../helpers";
 import {
   LOGIN_FAILED_MESSAGE,
@@ -89,6 +89,33 @@ describe("loginWithPassword", () => {
     const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
     expect(user.failedLoginCount).toBe(0);
     expect(user.loginLockedUntil).toBeNull();
+  });
+});
+
+describe("password reset email address", () => {
+  const alias = "https://seneschal-das5.vercel.app";
+  const custom = "https://seneschal.ae";
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ["production", custom, alias, alias],
+    ["production", custom + "/", alias, alias],
+    ["production", custom, custom, custom],
+    ["production", custom, null, custom],
+    ["production", custom, alias + ".example.invalid", custom],
+    ["production", "https://another.example", alias, "https://another.example"],
+    ["preview", custom, alias, custom],
+  ])("uses the approved destination for %s, %s, %s", async (env, base, origin, expected) => {
+    vi.stubEnv("VERCEL_ENV", env);
+    vi.stubEnv("APP_BASE_URL", base);
+    await requestPasswordReset(email, origin);
+    const mail = await prisma.outbox.findFirstOrThrow({ where: { topic: "notification.send" } });
+    const body = payloadBody(mail.payload);
+    expect(body?.includes(`\n${expected}/login/reset/`)).toBe(true);
+    expect(tokenFromResetMail(mail.payload).length).toBeGreaterThan(0);
   });
 });
 

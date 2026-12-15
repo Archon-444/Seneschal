@@ -20,6 +20,22 @@ const LOGIN_LOCK_MS = 15 * 60 * 1000;
 const RESET_TTL_MS = 60 * 60 * 1000;
 const RESET_COOLDOWN_MS = 60 * 1000;
 
+// Keep recovery available on the project's production alias during a custom
+// domain outage. Only choose between trusted destinations, never echo a header.
+const RECOVERY_ORIGIN = "https://seneschal-das5.vercel.app";
+
+function passwordResetBase(requestOrigin?: string | null): string {
+  const configured = (process.env.APP_BASE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+  if (
+    process.env.VERCEL_ENV === "production" &&
+    configured === "https://seneschal.ae" &&
+    requestOrigin === RECOVERY_ORIGIN
+  ) {
+    return RECOVERY_ORIGIN;
+  }
+  return configured;
+}
+
 export const LOGIN_FAILED_MESSAGE = "Invalid email or password.";
 
 let dummyHashPromise: Promise<string> | null = null;
@@ -114,7 +130,7 @@ export async function loginWithPassword(
  * a reset token is minted (prior live tokens expired) and mailed. The raw
  * token is never stored. Cooldown is silent so a victim inbox cannot be flooded.
  */
-export async function requestPasswordReset(email: string): Promise<void> {
+export async function requestPasswordReset(email: string, requestOrigin?: string | null): Promise<void> {
   const normalized = email.trim().toLowerCase();
   const user = await prisma.user.findUnique({ where: { email: normalized } });
   if (!user) return;
@@ -142,7 +158,7 @@ export async function requestPasswordReset(email: string): Promise<void> {
   const membership = await prisma.membership.findFirst({
     where: { userId: user.id, revokedAt: null },
   });
-  const base = process.env.APP_BASE_URL ?? "http://localhost:3000";
+  const base = passwordResetBase(requestOrigin);
   const url = `${base}/login/reset/${token}`;
   await notify({
     workspaceId: membership?.workspaceId ?? "system",
