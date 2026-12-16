@@ -104,6 +104,12 @@ fixtures, `pnpm test`, `pnpm build`, then Playwright Chromium including visual
 baselines. Local tests: `service postgresql start`, then
 `DATABASE_URL=postgresql://seneschal:seneschal@localhost:5432/seneschal_test`.
 
+Playwright truncates its fixtures database. Run it only against the disposable
+local database named `seneschal_test`. Unset `DATABASE_URL` or set it to the
+exact same local URL as `TEST_DATABASE_URL` (without URL options). Playwright
+starts its own local web server rather than reusing a running app, and uses
+console messaging, local file storage, and mock extraction.
+
 The cross-workspace suite (T1.4), import machinery (T6.1), secure links (T7.2),
 upload pipeline (T5.1/2) and the extraction harness vs `fixtures/ground-truth.json`
 (T6.3/4) are release gates and run in CI.

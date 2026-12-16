@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as deadlines from "@/server/services/deadlines";
 import { makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
 import * as imports from "@/server/services/imports";
 import * as properties from "@/server/services/properties";
@@ -52,6 +53,110 @@ describe("import commit", () => {
       where: { verb: "import.commit", objectId: batch.id },
     });
     expect(audit).toBeTruthy();
+  });
+
+  it("blocks invalid mapped values without writing a tenancy, and commits valid siblings", async () => {
+    const batch = await imports.createImportBatch(W.ctx, "EXCEL");
+    const rows = await imports.addImportRows(W.ctx, batch.id, [
+      { raw: {}, mapped: row({ noticePeriodDays: 0 }) },
+      { raw: {}, mapped: row({ ejariNo: "INVALID-DATE", startDate: "2026-02-30" }) },
+      { raw: {}, mapped: row({ ejariNo: "VALID", unitNo: "92" }) },
+    ]);
+    expect(rows.filter((candidate) => candidate.status === "CONFLICT").map((candidate) => candidate.conflictReason))
+      .toEqual(expect.arrayContaining([expect.stringContaining("noticePeriodDays"), expect.stringContaining("startDate")]));
+    const result = await imports.commitImportBatch(W.ctx, batch.id);
+    expect(result.rows.map((candidate) => candidate.status).sort()).toEqual(["ACCEPTED", "CONFLICT", "CONFLICT"]);
+    expect(await prisma.tenancy.findMany({ select: { ejariNo: true } })).toEqual([{ ejariNo: "VALID" }]);
+  });
+
+  it("blocks overlapping sibling rows for the same new property even with different Ejari numbers", async () => {
+    const batch = await imports.createImportBatch(W.ctx, "EXCEL");
+    const rows = await imports.addImportRows(W.ctx, batch.id, [
+      { raw: {}, mapped: row() },
+      { raw: {}, mapped: row({ ejariNo: "SIBLING", startDate: "2026-06-01", endDate: "2027-05-31" }) },
+      { raw: {}, mapped: row({ ejariNo: "OTHER-UNIT", unitNo: "92" }) },
+    ]);
+    expect(rows.filter((candidate) => candidate.status === "CONFLICT")).toHaveLength(1);
+    expect(rows.find((candidate) => candidate.status === "CONFLICT")?.conflictReason).toContain("within batch");
+    const result = await imports.commitImportBatch(W.ctx, batch.id);
+    expect(result.rows.map((candidate) => candidate.status).sort()).toEqual(["ACCEPTED", "ACCEPTED", "CONFLICT"]);
+    expect(await prisma.property.count()).toBe(2);
+    expect(await prisma.tenancy.count()).toBe(2);
+  });
+
+  it("rechecks conflicts at commit after the batch was previewed", async () => {
+    const preview = await imports.createImportBatch(W.ctx, "EXCEL");
+    await imports.addImportRows(W.ctx, preview.id, [{ raw: {}, mapped: row() }]);
+    const newer = await imports.createImportBatch(W.ctx, "EXCEL");
+    await imports.addImportRows(W.ctx, newer.id, [{ raw: {}, mapped: row({ ejariNo: "NEWER" }) }]);
+    await imports.commitImportBatch(W.ctx, newer.id);
+
+    const result = await imports.commitImportBatch(W.ctx, preview.id);
+    expect(result.rows[0].status).toBe("CONFLICT");
+    expect(result.rows[0].conflictReason).toContain("Overlapping");
+    const current = await prisma.tenancy.findMany();
+    expect(current.map((tenancy) => tenancy.ejariNo)).toEqual(["NEWER"]);
+    expect(await prisma.riskFlag.count({ where: { code: "TENANCY_OVERLAP", scopeType: "TENANCY", scopeId: current[0].id } })).toBe(1);
+  });
+
+  it("uses the selected property id rather than the row's labels to check occupancy", async () => {
+    const first = await imports.createImportBatch(W.ctx, "EXCEL");
+    await imports.addImportRows(W.ctx, first.id, [{ raw: {}, mapped: row() }]);
+    await imports.commitImportBatch(W.ctx, first.id);
+    const selected = await prisma.property.findFirstOrThrow({});
+
+    const next = await imports.createImportBatch(W.ctx, "EXCEL");
+    const [exact] = await imports.addImportRows(W.ctx, next.id, [
+      { raw: {}, mapped: row({ ejariNo: "OTHER-EJARI", propertyId: selected.id, unitNo: "Old label" }) },
+    ]);
+    expect(exact.status).toBe("CONFLICT");
+    expect(exact.conflictReason).toContain("Overlapping");
+  });
+
+  it("lets only one concurrent submission commit a batch", async () => {
+    const batch = await imports.createImportBatch(W.ctx, "EXCEL");
+    await imports.addImportRows(W.ctx, batch.id, [{ raw: {}, mapped: row() }]);
+    const results = await Promise.allSettled([
+      imports.commitImportBatch(W.ctx, batch.id),
+      imports.commitImportBatch(W.ctx, batch.id),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(await prisma.tenancy.count()).toBe(1);
+    expect(await prisma.evidenceEvent.count({ where: { type: "IMPORT_COMMITTED", scopeId: batch.id } })).toBe(1);
+  });
+
+  it("serializes overlapping commits across separate batches in the same workspace", async () => {
+    const left = await imports.createImportBatch(W.ctx, "EXCEL");
+    const right = await imports.createImportBatch(W.ctx, "EXCEL");
+    await imports.addImportRows(W.ctx, left.id, [{ raw: {}, mapped: row() }]);
+    await imports.addImportRows(W.ctx, right.id, [{ raw: {}, mapped: row({ ejariNo: "RIGHT" }) }]);
+
+    const results = await Promise.all([
+      imports.commitImportBatch(W.ctx, left.id),
+      imports.commitImportBatch(W.ctx, right.id),
+    ]);
+    expect(results.map((result) => result.rows[0].status).sort()).toEqual(["ACCEPTED", "CONFLICT"]);
+    expect(await prisma.tenancy.count()).toBe(1);
+  });
+
+  it("leaves the batch retryable when deadline derivation fails", async () => {
+    const batch = await imports.createImportBatch(W.ctx, "EXCEL");
+    await imports.addImportRows(W.ctx, batch.id, [{ raw: {}, mapped: row() }]);
+    const derive = vi.spyOn(deadlines, "regenerateDeadlinesForTenancy").mockRejectedValueOnce(new Error("Derivation failed"));
+    try {
+      await expect(imports.commitImportBatch(W.ctx, batch.id)).rejects.toThrow("Derivation failed");
+    } finally {
+      derive.mockRestore();
+    }
+    expect((await imports.getImportBatch(W.ctx, batch.id)).status).toBe("MAPPED");
+    expect(await prisma.tenancy.count()).toBe(0);
+    expect(await prisma.property.count()).toBe(0);
+    expect(await prisma.paymentItem.count()).toBe(0);
+    expect(await prisma.deadline.count()).toBe(0);
+    expect(await prisma.evidenceEvent.count({ where: { type: "IMPORT_COMMITTED", scopeId: batch.id } })).toBe(0);
+    const retried = await imports.commitImportBatch(W.ctx, batch.id);
+    expect(retried.status).toBe("COMMITTED");
+    expect(await prisma.deadline.count()).toBe(5);
   });
 
   it("conflicts block the row, not the batch (partial-conflict commit)", async () => {

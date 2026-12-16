@@ -1,10 +1,18 @@
 import { defineConfig, devices } from "@playwright/test";
+import { resolveE2eEnvironment } from "./e2e/fixtures/testEnvironment";
 
 const ci = Boolean(process.env.CI);
-process.env.TEST_DATABASE_URL ??= "postgresql://seneschal:seneschal@localhost:5432/seneschal_test";
-process.env.DATABASE_URL ??= process.env.TEST_DATABASE_URL;
+const { databaseUrl, appBaseUrl } = resolveE2eEnvironment(process.env);
+process.env.TEST_DATABASE_URL = databaseUrl;
+process.env.DATABASE_URL = databaseUrl;
+process.env.APP_BASE_URL = appBaseUrl;
 process.env.APP_SECRET ??= "e2e-local-secret";
-process.env.APP_BASE_URL ??= "http://127.0.0.1:3000";
+// Keep even a developer with live provider credentials on disposable adapters.
+process.env.EMAIL_PROVIDER = "console";
+process.env.WHATSAPP_PROVIDER = "console";
+process.env.STORAGE_DRIVER = "local";
+process.env.STORAGE_LOCAL_DIR = ".storage-e2e";
+process.env.EXTRACTION_PROVIDER = "mock";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -23,7 +31,7 @@ export default defineConfig({
     : [["line"], ["html", { outputFolder: "playwright-report", open: "never" }]],
   outputDir: "test-results",
   use: {
-    baseURL: process.env.APP_BASE_URL ?? "http://127.0.0.1:3000",
+    baseURL: appBaseUrl,
     locale: "en-AE",
     timezoneId: "Asia/Dubai",
     colorScheme: "light",
@@ -39,11 +47,15 @@ export default defineConfig({
   ],
   webServer: {
     command: process.env.E2E_WEB_SERVER_COMMAND ?? "corepack pnpm dev",
-    url: process.env.APP_BASE_URL ?? "http://127.0.0.1:3000/login",
-    reuseExistingServer: !ci,
+    url: `${appBaseUrl}/login`,
+    reuseExistingServer: false,
     timeout: 120_000,
     env: {
       ...process.env,
+      DATABASE_URL: databaseUrl,
+      TEST_DATABASE_URL: databaseUrl,
+      APP_BASE_URL: appBaseUrl,
+      PORT: new URL(appBaseUrl).port || "80",
       E2E: "1",
       TZ: "Asia/Dubai",
     },

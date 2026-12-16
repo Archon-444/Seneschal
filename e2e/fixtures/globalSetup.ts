@@ -17,7 +17,10 @@ import { serveRenewalNotice } from "../../src/server/services/notice";
 import { validateLinkToken } from "../../src/server/services/secureLinks";
 import { authDir, authState, manifestPath, type E2EManifest } from "./paths";
 
-const prisma = new PrismaClient();
+import { resolveE2eEnvironment } from "./testEnvironment";
+
+const { databaseUrl } = resolveE2eEnvironment(process.env);
+const prisma = new PrismaClient({ datasourceUrl: databaseUrl });
 
 function day(offset: number): Date {
   const now = new Date();
@@ -25,10 +28,6 @@ function day(offset: number): Date {
 }
 
 async function resetTestDatabase() {
-  const url = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? "";
-  if (!url || (!url.includes("localhost") && !url.includes("127.0.0.1")) || !url.includes("test")) {
-    throw new Error("E2E database reset is restricted to a local test database.");
-  }
   await prisma.$executeRawUnsafe(`
     DO $$ DECLARE r RECORD;
     BEGIN

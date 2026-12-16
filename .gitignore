@@ -16,6 +16,7 @@ next-env.d.ts
 # private object storage (local driver) + test storage outputs
 .storage/
 .storage-test/
+.storage-e2e/
 
 .DS_Store
 *.pem
