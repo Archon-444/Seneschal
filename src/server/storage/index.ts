@@ -1,5 +1,5 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, normalize } from "node:path";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { signPayload, verifySignature } from "../crypto";
 
@@ -19,6 +19,7 @@ export interface StorageDriver {
   /** Store bytes; returns the canonical storage key to persist on the Document row. */
   put(key: string, data: Buffer): Promise<string>;
   get(key: string): Promise<Buffer>;
+  remove(key: string): Promise<void>;
 }
 
 function localDir(): string {
@@ -26,8 +27,13 @@ function localDir(): string {
 }
 
 function safeLocalPath(key: string): string {
-  const path = normalize(join(localDir(), key));
-  if (!path.startsWith(normalize(localDir()))) throw new Error("Invalid storage key");
+  const root = resolve(localDir());
+  const path = resolve(root, key);
+  const relativePath = relative(root, path);
+  if (isAbsolute(key) || !relativePath || isAbsolute(relativePath) ||
+      relativePath === ".." || relativePath.startsWith(".." + sep)) {
+    throw new Error("Invalid storage key");
+  }
   return path;
 }
 
@@ -41,6 +47,9 @@ const localDriver: StorageDriver = {
   async get(key) {
     return readFile(safeLocalPath(key));
   },
+  async remove(key) {
+    await unlink(safeLocalPath(key));
+  },
 };
 
 const blobDriver: StorageDriver = {
@@ -50,6 +59,7 @@ const blobDriver: StorageDriver = {
       access: "private", // store is private; bytes reachable only via the token
       addRandomSuffix: true,
       contentType: "application/octet-stream",
+      abortSignal: AbortSignal.timeout(15_000),
     });
     return blob.url;
   },
@@ -62,6 +72,10 @@ const blobDriver: StorageDriver = {
     }
     return Buffer.from(await new Response(result.stream).arrayBuffer());
   },
+  async remove(key) {
+    const { del } = await import("@vercel/blob");
+    await del(key, { abortSignal: AbortSignal.timeout(5_000) });
+  },
 };
 
 export function storage(): StorageDriver {
@@ -69,7 +83,7 @@ export function storage(): StorageDriver {
 }
 
 export function newStorageKey(workspaceId: string, fileName: string): string {
-  const ext = fileName.includes(".") ? fileName.slice(fileName.lastIndexOf(".")) : "";
+  const ext = /\.[a-z0-9]{1,12}$/i.exec(fileName)?.[0].toLowerCase() ?? "";
   return `${workspaceId}/${randomUUID()}${ext}`;
 }
 

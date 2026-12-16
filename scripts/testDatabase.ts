@@ -28,3 +28,15 @@ export function resolveTestDatabase(
   }
   return databaseUrl;
 }
+
+// One statement acquires the fixture table locks consistently; do not leave
+// the harness holding a partial series of truncation locks between statements.
+export const resetFixtureDatabaseSql = `
+  DO $$ DECLARE tables TEXT;
+  BEGIN
+    SELECT string_agg(format('%I.%I', schemaname, tablename), ', ' ORDER BY tablename)
+      INTO tables FROM pg_tables
+     WHERE schemaname = 'public' AND tablename <> '_prisma_migrations';
+    IF tables IS NOT NULL THEN EXECUTE 'TRUNCATE TABLE ' || tables || ' CASCADE'; END IF;
+  END $$;
+`;

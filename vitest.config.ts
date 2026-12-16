@@ -9,6 +9,9 @@ export default defineConfig({
     setupFiles: ["tests/setup.ts"],
     globalSetup: ["tests/global-setup.ts"],
     fileParallelism: false,
+    // Serial integration fixtures can be slow on contended runners. Let a DB
+    // test finish before starting the next one, which resets the same fixture DB.
+    testTimeout: 20_000,
     coverage: {
       provider: "v8",
       include: ["src/server/calculators/**"],

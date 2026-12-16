@@ -3,7 +3,7 @@ import { prisma } from "../db";
 import { type AuthzContext, AuthzError, isDelegateRole, require_, scope } from "../authz";
 import { recordEvidence } from "../evidence";
 import { notify } from "../notify";
-import { ingestDocument, logDocumentAccess } from "./documents";
+import { discardUncommittedDocuments, logDocumentAccess, persistStagedDocument, stageDocument } from "./documents";
 import { createSecureLink, PROOF_LINK_DEFAULT_MAX_USES } from "./secureLinks";
 import { raiseProofOverdue, clearProofOverdue } from "./risk";
 import { inIds, resolveClientScopeIds } from "./clientScope";
@@ -339,18 +339,10 @@ export async function submitProofViaLink(
     throw new AuthzError("This proof request no longer accepts submissions", 409);
   }
 
-  return prisma.$transaction(async (tx) => {
-    // Compare and claim the open state within the same transaction as the
-    // database evidence. Concurrent submit/decide operations cannot reopen
-    // or add evidence to a terminal request.
-    const submitted = await tx.proofRequest.updateMany({
-      where: { id: request.id, workspaceId: link.workspaceId, status: { in: ["OPEN", "SENT", "WAITING_PROOF", "OVERDUE"] } },
-      data: { status: "SUBMITTED" },
-    });
-    if (!submitted.count) throw new AuthzError("This proof request no longer accepts submissions", 409);
-    const docs = [];
+  const staged: Awaited<ReturnType<typeof stageDocument>>[] = [];
+  try {
     for (const file of files) {
-      const doc = await ingestDocument({
+      const doc = await stageDocument({
         workspaceId: link.workspaceId,
         scopeType: "PROOF_REQUEST",
         scopeId: request.id,
@@ -359,57 +351,75 @@ export async function submitProofViaLink(
         mime: file.mime,
         data: file.data,
         secureLinkId: link.id,
-      }, tx);
-      await logDocumentAccess({
-        workspaceId: link.workspaceId,
-        documentId: doc.id,
-        action: "UPLOADED",
-        secureLinkId: link.id,
-        ip: meta?.ip,
-        device: meta?.device,
-      }, tx);
-      docs.push(doc);
-    }
-
-    await recordEvidence({
-      workspaceId: link.workspaceId,
-      type: "PROOF_UPLOADED",
-      actorType: "TENANT_LINK",
-      scopeType: "PROOF_REQUEST",
-      scopeId: request.id,
-      payload: {
-        secureLinkId: link.id,
-        source: meta?.source ?? "SECURE_LINK",
-        documentIds: docs.map((d) => d.id),
-        note: note ?? null,
-      },
-    }, tx);
-
-    if (link.contactId && meta?.source !== "EMAIL_INTAKE") {
-      // The notice version names the language the privacy notice was shown in.
-      const noticeVersion = localizedNoticeVersion(PRIVACY_NOTICE_VERSION, meta?.noticeLang);
-      await tx.consentRecord.create({
-        data: {
-          workspaceId: link.workspaceId,
-          contactId: link.contactId,
-          purpose: "LINK_INTERACTION",
-          source: "SECURE_LINK",
-          noticeVersion,
-          secureLinkId: link.id,
-        },
       });
+      staged.push(doc);
+    }
+    return await prisma.$transaction(async (tx) => {
+      // Compare and claim the open state within the same transaction as the
+      // database evidence. Concurrent submit/decide operations cannot reopen
+      // or add evidence to a terminal request.
+      const submitted = await tx.proofRequest.updateMany({
+        where: { id: request.id, workspaceId: link.workspaceId, status: { in: ["OPEN", "SENT", "WAITING_PROOF", "OVERDUE"] } },
+        data: { status: "SUBMITTED" },
+      });
+      if (!submitted.count) throw new AuthzError("This proof request no longer accepts submissions", 409);
+      const docs = [];
+      for (const file of staged) {
+        const doc = await persistStagedDocument(file, tx);
+        await logDocumentAccess({
+          workspaceId: link.workspaceId,
+          documentId: doc.id,
+          action: "UPLOADED",
+          secureLinkId: link.id,
+          ip: meta?.ip,
+          device: meta?.device,
+        }, tx);
+        docs.push(doc);
+      }
+
       await recordEvidence({
         workspaceId: link.workspaceId,
-        type: "CONSENT_GRANTED",
+        type: "PROOF_UPLOADED",
         actorType: "TENANT_LINK",
         scopeType: "PROOF_REQUEST",
         scopeId: request.id,
-        payload: { contactId: link.contactId, noticeVersion },
+        payload: {
+          secureLinkId: link.id,
+          source: meta?.source ?? "SECURE_LINK",
+          documentIds: docs.map((d) => d.id),
+          note: note ?? null,
+        },
       }, tx);
-    }
-    await clearProofOverdue(request.id, link.workspaceId, tx);
-    return docs;
-  }, { timeout: 30_000 });
+
+      if (link.contactId && meta?.source !== "EMAIL_INTAKE") {
+        // The notice version names the language the privacy notice was shown in.
+        const noticeVersion = localizedNoticeVersion(PRIVACY_NOTICE_VERSION, meta?.noticeLang);
+        await tx.consentRecord.create({
+          data: {
+            workspaceId: link.workspaceId,
+            contactId: link.contactId,
+            purpose: "LINK_INTERACTION",
+            source: "SECURE_LINK",
+            noticeVersion,
+            secureLinkId: link.id,
+          },
+        });
+        await recordEvidence({
+          workspaceId: link.workspaceId,
+          type: "CONSENT_GRANTED",
+          actorType: "TENANT_LINK",
+          scopeType: "PROOF_REQUEST",
+          scopeId: request.id,
+          payload: { contactId: link.contactId, noticeVersion },
+        }, tx);
+      }
+      await clearProofOverdue(request.id, link.workspaceId, tx);
+      return docs;
+    }, { timeout: 15_000 });
+  } catch (error) {
+    await discardUncommittedDocuments(staged);
+    throw error;
+  }
 }
 
 /** Approve/reject (T7.5). Rejection re-opens the request. */

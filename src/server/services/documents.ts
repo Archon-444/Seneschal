@@ -64,8 +64,7 @@ export async function uploadDocument(ctx: AuthzContext, input: UploadInput) {
   return doc;
 }
 
-/** Shared ingest path (also used by secure-link uploads and email intake). */
-export async function ingestDocument(args: {
+type DocumentIntake = {
   workspaceId: string;
   scopeType: ScopeType;
   scopeId?: string;
@@ -75,27 +74,54 @@ export async function ingestDocument(args: {
   data: Buffer;
   uploadedById?: string;
   secureLinkId?: string;
-}, db: Prisma.TransactionClient = prisma) {
-  // scope-audit: shared internal ingest path (no ctx). Callers gate the scope —
-  // uploadDocument (delegate propertyIdOfScope), uploadTenancyDocument (getTenancy),
-  // and the public secure-link/email-intake paths (scoped by the link).
+};
+
+/** Put bytes outside a DB transaction; the key isn't reachable without a DB row. */
+export async function stageDocument(args: DocumentIntake) {
   const sha256 = sha256Hex(args.data);
   const storageKey = await storage().put(newStorageKey(args.workspaceId, args.fileName), args.data);
-  return db.document.create({
-    data: {
-      workspaceId: args.workspaceId,
-      scopeType: args.scopeType,
-      scopeId: args.scopeId ?? null,
-      kind: args.kind,
-      fileName: args.fileName,
-      mime: args.mime,
-      sizeBytes: args.data.length,
-      storageKey,
-      sha256,
-      uploadedById: args.uploadedById ?? null,
-      secureLinkId: args.secureLinkId ?? null,
-    },
-  });
+  return {
+    workspaceId: args.workspaceId,
+    scopeType: args.scopeType,
+    scopeId: args.scopeId ?? null,
+    kind: args.kind,
+    fileName: args.fileName,
+    mime: args.mime,
+    sizeBytes: args.data.length,
+    storageKey,
+    sha256,
+    uploadedById: args.uploadedById ?? null,
+    secureLinkId: args.secureLinkId ?? null,
+  };
+}
+
+type StagedDocument = Awaited<ReturnType<typeof stageDocument>>;
+
+export function persistStagedDocument(doc: StagedDocument, db: Prisma.TransactionClient = prisma) {
+  // scope-audit: the caller already authorized object scope before staging.
+  return db.document.create({ data: doc });
+}
+
+export async function discardUncommittedDocuments(staged: Pick<StagedDocument, "storageKey">[]) {
+  const results = await Promise.allSettled(staged.map(async ({ storageKey }) => {
+    // A connection loss can make the commit result uncertain. Only clean up
+    // if the database confirms this freshly minted key was never referenced.
+    const stored = await prisma.document.findUnique({ where: { storageKey }, select: { id: true } });
+    if (!stored) await storage().remove(storageKey);
+  }));
+  const failures = results.filter((result) => result.status === "rejected").length;
+  if (failures) console.error("[documents] staged cleanup incomplete", { failures });
+}
+
+/** Shared ingest path for previously authorized document uploads. */
+export async function ingestDocument(args: DocumentIntake) {
+  const doc = await stageDocument(args);
+  try {
+    return await persistStagedDocument(doc);
+  } catch (error) {
+    await discardUncommittedDocuments([doc]);
+    throw error;
+  }
 }
 
 export async function logDocumentAccess(args: {
