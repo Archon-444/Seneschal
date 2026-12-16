@@ -25,22 +25,42 @@ function propertyLabel(p: { community: string; building: string | null; unitNo: 
 
 type PortalDeadlines = Awaited<ReturnType<typeof listDeadlines>>;
 
+const PORTAL_DATE_LABEL: Partial<Record<PortalDeadlines[number]["kind"], string>> = {
+  NOTICE_GATE: "Notice deadline",
+  CHEQUE_DUE: "Cheque due",
+  CONTRACT_EXPIRY: "Contract expiry",
+  RENEWAL_DATE: "Renewal date",
+};
+
 function ComingUp({ deadlines }: { deadlines: PortalDeadlines }) {
+  const shown = deadlines.slice(0, 8);
+  const more = shown.slice(2);
+  const renderDate = (d: PortalDeadlines[number]) => (
+    <Reminder
+      key={d.id}
+      date={formatDubaiDate(d.dueAt)}
+      title={PORTAL_DATE_LABEL[d.kind] ?? deadlineLabel(d)}
+      sub={d.tenancy ? propertyLabel(d.tenancy.property) : undefined}
+    />
+  );
   return (
     <section className="mb-8" aria-label="Coming up">
       <h2 className="mb-3 text-base font-semibold text-navy-900">Coming up</h2>
-      {deadlines.length === 0 ? (
+      {shown.length === 0 ? (
         <EmptyState message="No upcoming deadlines." />
       ) : (
         <Card>
-          {deadlines.slice(0, 8).map((d) => (
-            <Reminder
-              key={d.id}
-              date={formatDubaiDate(d.dueAt)}
-              title={deadlineLabel(d)}
-              sub={d.tenancy ? propertyLabel(d.tenancy.property) : undefined}
-            />
-          ))}
+          {shown.slice(0, 2).map(renderDate)}
+          {more.length > 0 && (
+            <details className="group mt-2 border-t border-line">
+              <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium underline underline-offset-2">
+                <span className="group-open:hidden">Show {more.length} more dates</span>
+                <span className="hidden group-open:inline">Show fewer dates</span>
+              </summary>
+              {more.map(renderDate)}
+              {deadlines.length > shown.length && <p className="pt-3 text-xs text-muted">Showing the next {shown.length} recorded dates.</p>}
+            </details>
+          )}
         </Card>
       )}
     </section>
