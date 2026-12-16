@@ -569,6 +569,7 @@ export interface PipelineRow {
   tenancyId: string;
   unit: string;
   ownerName: string | null;
+  noticeStatus: NoticeStatus | null;
   noticeGateAt: Date;
   daysToGate: number;
   gatePassed: boolean;
@@ -767,6 +768,7 @@ export async function listRenewalPipeline(
       propertyId: t.propertyId,
       unit,
       ownerName: p.clientPrincipalId ? clientName.get(p.clientPrincipalId) ?? null : null,
+      noticeStatus: notice?.status ?? null,
       noticeGateAt: gate.date,
       daysToGate,
       gatePassed: daysToGate < 0,
