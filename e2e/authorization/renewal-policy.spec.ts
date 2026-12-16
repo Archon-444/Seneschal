@@ -25,8 +25,9 @@ test("workspace approval policy applies to open cases and only administrators ca
     await terms.goto("/dashboard");
     const entry = terms.locator(caseLink).filter({ hasText: "Review owner sign-off" });
     await expect(entry).toHaveCount(1);
-    await terms.goto(`/renewals/${readyToCompleteTenancyId}?view=terms`);
-    await expect(terms.getByRole("heading", { name: "Review owner sign-off" })).toBeVisible();
+    await entry.click();
+    await expect(terms).toHaveURL(`/renewals/${readyToCompleteTenancyId}?view=terms#active-task`);
+    await expect(terms.getByRole("link", { name: "Review owner sign-off" })).toBeVisible();
     await expect(terms.getByText(/Owner approval of the accepted version/)).toBeVisible();
     await expect(terms.getByRole("button", { name: "Create successor tenancy" })).toHaveCount(0);
     await terms.getByRole("button", { name: "Request owner sign-off" }).click();

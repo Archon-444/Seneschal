@@ -9,8 +9,9 @@ test("imports offers manual and CSV paths, then labels synthetic extraction", as
   await expect(page.getByRole("link", { name: "Add tenancy" })).toHaveAttribute("href", "/onboarding/new");
   await expect(page.getByRole("heading", { name: "CSV import" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Try extraction with a sample document" })).toBeVisible();
-  const file = page.getByLabel("File", { exact: true });
+  const extract = page.getByRole("button", { name: "Upload for review" });
+  const file = page.locator("form").filter({ has: extract }).locator('input[type="file"]');
   await file.setInputFiles("fixtures/pdf/fixture-1-contract-marina.pdf");
-  await page.getByRole("button", { name: "Upload for review" }).click();
+  await extract.click();
   await expect(page).toHaveURL(/\/imports\/review\//);
 });
