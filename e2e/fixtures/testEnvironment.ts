@@ -12,7 +12,7 @@ function parse(value: string, label: string): URL {
 }
 
 /** Resolve the exact datasource and local browser target before starting anything. */
-export function resolveE2eEnvironment(env: NodeJS.ProcessEnv) {
+export function resolveE2eEnvironment(env: Readonly<Record<string, string | undefined>>) {
   const databaseUrl = env.TEST_DATABASE_URL ?? defaultDatabaseUrl;
   const db = parse(databaseUrl, "TEST_DATABASE_URL");
   if (
