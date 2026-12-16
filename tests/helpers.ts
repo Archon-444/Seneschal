@@ -2,18 +2,14 @@ import { PrismaClient, type Role } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { contextFromMembership, type AuthzContext } from "@/server/authz";
 
-export const prisma = new PrismaClient();
+import { resetFixtureDatabaseSql, resolveTestDatabase } from "../scripts/testDatabase";
+
+// Pin the destructive helper to the validated datasource even if env later changes.
+export const prisma = new PrismaClient({ datasourceUrl: resolveTestDatabase(process.env) });
 
 /** Wipe all rows between tests (test DB only). */
 export async function resetDb() {
-  // Order matters only for FK'd tables; raw TRUNCATE cascades.
-  await prisma.$executeRawUnsafe(`
-    DO $$ DECLARE r RECORD;
-    BEGIN
-      FOR r IN (SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations')
-      LOOP EXECUTE 'TRUNCATE TABLE "' || r.tablename || '" CASCADE'; END LOOP;
-    END $$;
-  `);
+  await prisma.$executeRawUnsafe(resetFixtureDatabaseSql);
 }
 
 export interface TestActor {

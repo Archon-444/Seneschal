@@ -26,8 +26,8 @@ export default async function MembersPage() {
         title="Members & access"
         subtitle={
           data.workspaceType === "FIDUCIARY"
-            ? "Who can act in this workspace. Invite by seat — they choose a password when they accept. An owner seat is bound to an OWNER contact. Workspace admin is seated when the workspace is provisioned, not from here."
-            : "Who can act in this workspace. Invite by seat — they choose a password when they accept. Workspace admin is seated when the workspace is provisioned, not from here."
+            ? "Who can act in this workspace. Invitees sign in with the invited email before accepting. An owner seat is bound to an OWNER contact. Workspace admin is invited during provisioning, not from here."
+            : "Who can act in this workspace. Invitees sign in with the invited email before accepting. Workspace admin is invited during provisioning, not from here."
         }
         actions={
           <LinkButton href="/members/assignments" variant="secondary">

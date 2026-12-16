@@ -30,6 +30,8 @@ export function redactLinkTokens(body: string): string {
   return body
     .replace(/\/login\/reset\/[A-Za-z0-9_-]+/g, "/login/reset/[redacted]")
     .replace(/\/link\/[A-Za-z0-9_-]+/g, "/link/[redacted]")
+    .replace(/\/invite\/[A-Za-z0-9_-]+/g, "/invite/[redacted]")
+    .replace(/([?&]invite=)[A-Za-z0-9_-]+/g, "$1[redacted]")
     .replace(/proof\+[A-Za-z0-9_-]+@/g, "proof+[redacted]@");
 }
 
@@ -46,6 +48,7 @@ function resendAdapter(): ProviderAdapter {
       if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
+        signal: AbortSignal.timeout(15_000),
         headers,
         body: JSON.stringify({
           from: process.env.EMAIL_FROM ?? "Seneschal <noreply@example.com>",

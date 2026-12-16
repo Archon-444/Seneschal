@@ -1,4 +1,5 @@
-import type { ExtractionFields, ExtractionProvider } from "../services/extraction";
+import type { ExtractionProvider } from "../services/extraction";
+import { validateExternalExtraction } from "./validate";
 import { EXTRACTION_PROMPT } from "./prompt";
 
 // Gemini vision extraction provider (D13). Sends the document to the Gemini
@@ -10,10 +11,11 @@ export function geminiProvider(): ExtractionProvider {
   return {
     async extract({ mime, data }) {
       const model = process.env.GEMINI_MODEL ?? "gemini-2.0-flash";
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY ?? ""}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const res = await fetch(url, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        signal: AbortSignal.timeout(25_000),
+        headers: { "content-type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY ?? "" },
         body: JSON.stringify({
           contents: [
             {
@@ -26,14 +28,12 @@ export function geminiProvider(): ExtractionProvider {
           generationConfig: { responseMimeType: "application/json", temperature: 0 },
         }),
       });
-      if (!res.ok) throw new Error(`Gemini API ${res.status}: ${await res.text()}`);
+      if (!res.ok) throw new Error(`Gemini API ${res.status}`);
       const body = (await res.json()) as {
         candidates?: { content?: { parts?: { text?: string }[] } }[];
       };
       const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-      const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
-      const parsed = JSON.parse(json) as { fields: ExtractionFields };
-      return { model, fields: parsed.fields };
+      return { model, fields: validateExternalExtraction(text) };
     },
   };
 }

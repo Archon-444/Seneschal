@@ -34,19 +34,36 @@ export function sweepableWorkspaces() {
   return prisma.workspace.findMany({ where: { archivedAt: null } });
 }
 
-/** One daily pass: late cheques, overdue proofs, risk re-evaluation, ladders, digest. */
-export async function runDailyJobs(): Promise<void> {
+const dailyStages = [
+  ["late-payments", detectLatePayments],
+  ["proofs", sweepOverdueProofRequests],
+  ["risk", evaluateWorkspaceRisk],
+  ["alerts", runAlertLadders],
+  ["daily-digests", sendUserDailyDigests],
+  ["weekly-digests", sendUserWeeklyDigests],
+] as const;
+
+/** Run all independent stages, reporting failures without starving other tenants. */
+export async function runDailyJobs(): Promise<{ failures: number }> {
+  let failures = 0;
   for (const ws of await sweepableWorkspaces()) {
-    await detectLatePayments(ws.id);
-    await sweepOverdueProofRequests(ws.id);
-    await evaluateWorkspaceRisk(ws.id);
-    await runAlertLadders(ws.id);
-    // These dispatch for SUSPENDED workspaces too (sweepableWorkspaces includes them): a suspended
-    // customer's users still receive digests. Deliberate — suspend pauses interactive access, not
-    // the background plane. To mute email on suspend, skip these when ws.suspendedAt is set.
-    await sendUserDailyDigests(ws.id); // rolls each user's pending feed items into one email
-    await sendUserWeeklyDigests(ws.id); // weekly portfolio summary + WEEKLY-cadence items
+    // Suspended workspace monitoring and digests stay active by policy.
+    for (const [stage, run] of dailyStages) {
+      try {
+        await run(ws.id);
+      } catch {
+        failures++;
+        // Adapters can throw sensitive data. Log only stable job identifiers.
+        console.error("[daily-jobs] stage failed", { workspaceId: ws.id, stage });
+      }
+    }
   }
+  return { failures };
+}
+
+/** Reserve time in the serverless invocation for the monitoring stages. */
+export function drainScheduledOutbox() {
+  return dispatchPending(handlers, 100, prisma, Date.now() + 25_000);
 }
 
 async function main() {
@@ -56,8 +73,8 @@ async function main() {
     try {
       await dispatchPending(handlers);
       if (Date.now() - lastDaily > 60 * 60 * 1000) {
-        await runDailyJobs();
-        lastDaily = Date.now();
+        const { failures } = await runDailyJobs();
+        lastDaily = Date.now() - (failures ? 55 * 60 * 1000 : 0);
       }
     } catch (err) {
       console.error("[worker] loop error:", err);

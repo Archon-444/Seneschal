@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { type AuthzContext, AuthzError, assertSameWorkspace, require_, scope } from "../authz";
 import { recordEvidence } from "../evidence";
+import { isAllowedExternalDocument } from "../extraction/validate";
 import { readDocumentBytes } from "./documents";
 import { addImportRows, commitImportBatch, createImportBatch, type ImportRowData } from "./imports";
 
@@ -26,7 +27,13 @@ export interface ExtractionProvider {
   }): Promise<{ model: string; fields: ExtractionFields }>;
 }
 
-async function provider(): Promise<ExtractionProvider> {
+async function provider(workspaceId: string, mime: string, data: Buffer): Promise<ExtractionProvider> {
+  const external = ["anthropic", "gemini"].includes(process.env.EXTRACTION_PROVIDER ?? "");
+  if (external) {
+    const approved = (process.env.EXTRACTION_APPROVED_WORKSPACE_IDS ?? "").split(",").map((id) => id.trim());
+    if (process.env.EXTRACTION_EXTERNAL_ENABLED !== "true" || !approved.includes(workspaceId)
+      || !isAllowedExternalDocument(mime, data)) throw new Error("External extraction not approved for this document");
+  }
   if (process.env.EXTRACTION_PROVIDER === "anthropic") {
     const { anthropicProvider } = await import("../extraction/anthropic");
     return anthropicProvider();
@@ -53,12 +60,10 @@ export async function runExtraction(jobId: string) {
   const job = await prisma.extractionJob.findUnique({ where: { id: jobId } });
   if (!job || job.status !== "PENDING") return job;
 
-  const stored = await readDocumentBytes(job.documentId);
-  if (!stored) {
-    return prisma.extractionJob.update({ where: { id: jobId }, data: { status: "FAILED" } });
-  }
   try {
-    const result = await (await provider()).extract({
+    const stored = await readDocumentBytes(job.documentId);
+    if (!stored || stored.doc.workspaceId !== job.workspaceId) throw new Error("Document unavailable");
+    const result = await (await provider(job.workspaceId, stored.doc.mime, stored.data)).extract({
       fileName: stored.doc.fileName,
       mime: stored.doc.mime,
       data: stored.data,
@@ -84,8 +89,8 @@ export async function runExtraction(jobId: string) {
       payload: { documentId: job.documentId, model: result.model, fieldCount: Object.keys(result.fields).length },
     });
     return updated;
-  } catch (err) {
-    console.error(`[extraction] job ${jobId} failed:`, err);
+  } catch {
+    console.error(`[extraction] job ${jobId} failed`);
     return prisma.extractionJob.update({ where: { id: jobId }, data: { status: "FAILED" } });
   }
 }

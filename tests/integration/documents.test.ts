@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
 import * as documents from "@/server/services/documents";
-import { verifyFileUrl } from "@/server/storage";
+import { storage, verifyFileUrl } from "@/server/storage";
 import { sha256Hex } from "@/server/crypto";
 
 // E5 ⛔ — hash at ingest, signed URLs only, access logging, insert-only ledgers.
@@ -29,6 +29,23 @@ describe("upload pipeline (T5.1)", () => {
     expect(read!.data.equals(data)).toBe(true);
   });
 
+  it("reconciles uncommitted staging without deleting committed evidence", async () => {
+    const input = {
+      workspaceId: W.workspaceId,
+      scopeType: "WORKSPACE" as const,
+      kind: "OTHER" as const,
+      fileName: "staged.txt",
+      mime: "text/plain",
+      data: Buffer.from("fixture evidence"),
+    };
+    const abandoned = await documents.stageDocument(input);
+    const saved = await documents.stageDocument(input);
+    await documents.persistStagedDocument(saved);
+    await documents.discardUncommittedDocuments([abandoned, saved]);
+    await expect(storage().get(abandoned.storageKey)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(storage().get(saved.storageKey)).resolves.toEqual(input.data);
+  });
+
   it("detects integrity failure when stored bytes are tampered", async () => {
     const doc = await documents.uploadDocument(W.ctx, {
       scopeType: "WORKSPACE",
@@ -54,11 +71,12 @@ describe("upload pipeline (T5.1)", () => {
     const parsed = new URL(url, "http://localhost:3000");
     const expires = parsed.searchParams.get("expires")!;
     const sig = parsed.searchParams.get("sig")!;
-    expect(verifyFileUrl(doc.id, expires, sig)).toBe(true);
+    expect(verifyFileUrl(doc.id, expires, sig, W.ctx)).toBe(true);
+    expect(verifyFileUrl(doc.id, expires, sig, { ...W.ctx, userId: "another-principal" })).toBe(false);
     // expired timestamp fails
-    expect(verifyFileUrl(doc.id, "100", sig)).toBe(false);
+    expect(verifyFileUrl(doc.id, "100", sig, W.ctx)).toBe(false);
     // signature for another document fails
-    expect(verifyFileUrl("other-doc-id", expires, sig)).toBe(false);
+    expect(verifyFileUrl("other-doc-id", expires, sig, W.ctx)).toBe(false);
   });
 });
 

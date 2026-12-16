@@ -13,6 +13,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     return new NextResponse(csv, {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
+        "Cache-Control": "private, no-store",
         "Content-Disposition": `attachment; filename="client-${id}.csv"`,
       },
     });

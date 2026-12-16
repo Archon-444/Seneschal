@@ -1,12 +1,16 @@
 import { redirect } from "next/navigation";
-import { currentUser, homePathFor, requireCtx } from "@/server/auth/request";
+import { currentUser, homePathFor, invitePath, requireCtx } from "@/server/auth/request";
 import { Logo } from "@/components/Logo";
 import { LoginForm } from "./LoginForm";
 
-export default async function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: { searchParams: Promise<{ invite?: string | string[] }> }) {
+  const { invite } = await searchParams;
+  const invitation = typeof invite === "string" && invitePath(invite) ? invite : undefined;
   const user = await currentUser();
-  if (user?.isPlatformAdmin) redirect("/admin");
-  if (user) {
+  if (!invitation && user?.isPlatformAdmin) redirect("/admin");
+  if (!invitation && user) {
     let target: string | null = null;
     try {
       const ctx = await requireCtx();
@@ -27,7 +31,7 @@ export default async function LoginPage() {
             Know what is due. Know who owns it. Keep the proof.
           </p>
         </div>
-        <LoginForm />
+        <LoginForm invite={invitation} />
       </div>
     </main>
   );

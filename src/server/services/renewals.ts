@@ -13,7 +13,7 @@ import { inIds, resolveClientScopeIds } from "./clientScope";
 import { resolveDelegateScopeIds } from "./delegateScope";
 import { createSecureLink, consumeLinkUse } from "./secureLinks";
 import { enforceOwnerApproval, offersNeedingApproval } from "./approvals";
-import { getTenancy, setTenancyStatus } from "./tenancies";
+import { getTenancy, lockTenancyWrites, setTenancyStatus, validateTenancyWrite } from "./tenancies";
 import { deriveRenewalNextAction, withOwnerApproval, type RenewalNextAction } from "./renewalNextAction";
 import { DECREE_43_CALCULATOR_VERSION, decree43, type RentPositionResult } from "../calculators/rent";
 import {
@@ -812,11 +812,22 @@ export async function listRenewalPipeline(
 
 // ── Negotiation: offers, counters, decisions, notice
 
+// Every offer transition locks its case before touching offer rows. Without
+// this ordering, two accepts can deadlock while each tries to supersede the other.
+async function lockRenewalCase(tx: Prisma.TransactionClient, workspaceId: string, id: string) {
+  const [row] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "RenewalCase"
+    WHERE id = ${id} AND "workspaceId" = ${workspaceId} AND "archivedAt" IS NULL
+    FOR NO KEY UPDATE
+  `;
+  if (!row) throw new AuthzError("Renewal case not found", 404);
+}
+
 /** Best-effort tenancy status move — skips silently when the transition isn't
  *  legal for the current status (the RenewalCase status stays authoritative). */
-async function tryMoveTenancy(ctx: AuthzContext, tenancyId: string, target: TenancyStatus) {
+async function tryMoveTenancy(ctx: AuthzContext, tenancyId: string, target: TenancyStatus, db?: Prisma.TransactionClient) {
   try {
-    await setTenancyStatus(ctx, tenancyId, target);
+    await setTenancyStatus(ctx, tenancyId, target, db);
   } catch (e) {
     if (!(e instanceof AuthzError && e.status === 422)) throw e;
   }
@@ -880,74 +891,88 @@ export async function proposeOffer(ctx: AuthzContext, input: OfferInput) {
   assertSameWorkspace(ctx, renewalCase);
   await getTenancy(ctx, renewalCase!.tenancyId); // enforces client scope
 
-  // Supersede any still-open offer; the newest figure is the one on the table.
-  await prisma.offer.updateMany({
-    where: { renewalCaseId: renewalCase!.id, status: { in: ["SENT", "COUNTERED"] } },
-    data: { status: "SUPERSEDED" },
-  });
-  const last = await prisma.offer.findFirst({
-    where: { renewalCaseId: renewalCase!.id },
-    orderBy: { version: "desc" },
-  });
-  const version = (last?.version ?? 0) + 1;
+  const writableStatuses: RenewalStatus[] = ["ASSESSING", "NOTICE_DUE", "NOTICE_SERVED", "NEGOTIATING"];
+  if (renewalCase!.archivedAt || !writableStatuses.includes(renewalCase!.status)) {
+    throw new AuthzError("This renewal is closed to new offers.", 409);
+  }
+  return prisma.$transaction(async (tx) => {
+    await lockRenewalCase(tx, ctx.workspaceId, renewalCase!.id);
+    // Supersede any still-open offer; the newest figure is the one on the table.
+    await tx.offer.updateMany({
+      where: { renewalCaseId: renewalCase!.id, status: { in: ["SENT", "COUNTERED"] } },
+      data: { status: "SUPERSEDED" },
+    });
+    const last = await tx.offer.findFirst({
+      where: { renewalCaseId: renewalCase!.id },
+      orderBy: { version: "desc" },
+    });
+    const version = (last?.version ?? 0) + 1;
 
-  // PR6/PR-pilot: snapshot the index-indicated ceiling AND a self-contained
-  // citation AT THE MOMENT THE OFFER IS PROPOSED. Neither is recomputed if a later
-  // capture changes the figure — an offer's compliance posture and the
-  // tenant-facing comparison both have to be reproducible from the row alone.
-  // Source preference: a capture explicitly linked to the case
-  // (RenewalCase.indexCaptureId), else the latest capture against the tenancy.
-  // Backfilled rows (NULL permittedNewRentMax) contribute no snapshot.
-  const capture = await resolveRenewalIndexCapture(renewalCase!);
-  const permittedMaxSnapshot = capture?.permittedNewRentMax ?? null;
-  const indexCitation = capture ? indexCitationFrom(capture) : undefined;
+    // PR6/PR-pilot: snapshot the index-indicated ceiling AND a self-contained
+    // citation AT THE MOMENT THE OFFER IS PROPOSED. Neither is recomputed if a later
+    // capture changes the figure — an offer's compliance posture and the
+    // tenant-facing comparison both have to be reproducible from the row alone.
+    // Source preference: a capture explicitly linked to the case
+    // (RenewalCase.indexCaptureId), else the latest capture against the tenancy.
+    // Backfilled rows (NULL permittedNewRentMax) contribute no snapshot.
+    const capture = await resolveRenewalIndexCapture(renewalCase!);
+    const permittedMaxSnapshot = capture?.permittedNewRentMax ?? null;
+    const indexCitation = capture ? indexCitationFrom(capture) : undefined;
 
-  const offer = await prisma.offer.create({
-    data: {
+    const offer = await tx.offer.create({
+      data: {
+        workspaceId: ctx.workspaceId,
+        renewalCaseId: renewalCase!.id,
+        tenancyId: renewalCase!.tenancyId,
+        version,
+        party: input.party,
+        annualRent: new Prisma.Decimal(input.annualRent),
+        paymentSchedule: input.paymentSchedule,
+        paymentMethod: input.paymentMethod ?? null,
+        termMonths: input.termMonths ?? null,
+        startDate: input.startDate ? toUtcDateOnly(input.startDate) : null,
+        note: input.note ?? null,
+        status: input.party === "TENANT" ? "COUNTERED" : "SENT",
+        createdById: ctx.userId,
+        viaSecureLinkId: input.viaSecureLinkId ?? null,
+        permittedMaxSnapshot,
+        indexCaptureId: capture?.id ?? null,
+        indexCitation,
+      },
+    });
+    const claimed = await tx.renewalCase.updateMany({
+      where: {
+        id: renewalCase!.id, workspaceId: ctx.workspaceId, archivedAt: null,
+        status: renewalCase!.status, currentOfferId: renewalCase!.currentOfferId,
+      },
+      data: { status: "NEGOTIATING", currentOfferId: offer.id },
+    });
+    if (!claimed.count) throw new AuthzError("This renewal changed; refresh before proposing another offer.", 409);
+    await tryMoveTenancy(ctx, renewalCase!.tenancyId, "NEGOTIATING", tx);
+    await recordEvidence({
       workspaceId: ctx.workspaceId,
-      renewalCaseId: renewalCase!.id,
+      type: input.party === "TENANT" ? "OFFER_COUNTERED" : "OFFER_PROPOSED",
+      actorType: ctx.isStaff ? "STAFF" : "USER",
+      actorId: ctx.userId,
+      onBehalfOfId: ctx.onBehalfOfId,
+      scopeType: "OFFER",
+      scopeId: offer.id,
       tenancyId: renewalCase!.tenancyId,
-      version,
-      party: input.party,
-      annualRent: new Prisma.Decimal(input.annualRent),
-      paymentSchedule: input.paymentSchedule,
-      paymentMethod: input.paymentMethod ?? null,
-      termMonths: input.termMonths ?? null,
-      startDate: input.startDate ? toUtcDateOnly(input.startDate) : null,
-      note: input.note ?? null,
-      status: input.party === "TENANT" ? "COUNTERED" : "SENT",
-      createdById: ctx.userId,
-      viaSecureLinkId: input.viaSecureLinkId ?? null,
-      permittedMaxSnapshot,
-      indexCaptureId: capture?.id ?? null,
-      indexCitation,
-    },
+      propertyId: renewalCase!.propertyId,
+      payload: { version, party: input.party, annualRent: input.annualRent, paymentSchedule: input.paymentSchedule },
+    }, tx);
+    await recordAudit({
+      workspaceId: ctx.workspaceId,
+      actorType: ctx.isStaff ? "STAFF" : "USER",
+      actorId: ctx.userId,
+      onBehalfOfId: ctx.onBehalfOfId,
+      verb: "renewal.propose_offer",
+      objectType: "Offer",
+      objectId: offer.id,
+    }, tx);
+    await evaluateRenewalRisk(renewalCase!.id, tx);
+    return offer;
   });
-  await prisma.renewalCase.update({ where: { id: renewalCase!.id }, data: { status: "NEGOTIATING", currentOfferId: offer.id } });
-  await tryMoveTenancy(ctx, renewalCase!.tenancyId, "NEGOTIATING");
-  await recordEvidence({
-    workspaceId: ctx.workspaceId,
-    type: input.party === "TENANT" ? "OFFER_COUNTERED" : "OFFER_PROPOSED",
-    actorType: ctx.isStaff ? "STAFF" : "USER",
-    actorId: ctx.userId,
-    onBehalfOfId: ctx.onBehalfOfId,
-    scopeType: "OFFER",
-    scopeId: offer.id,
-    tenancyId: renewalCase!.tenancyId,
-    propertyId: renewalCase!.propertyId,
-    payload: { version, party: input.party, annualRent: input.annualRent, paymentSchedule: input.paymentSchedule },
-  });
-  await recordAudit({
-    workspaceId: ctx.workspaceId,
-    actorType: ctx.isStaff ? "STAFF" : "USER",
-    actorId: ctx.userId,
-    onBehalfOfId: ctx.onBehalfOfId,
-    verb: "renewal.propose_offer",
-    objectType: "Offer",
-    objectId: offer.id,
-  });
-  await evaluateRenewalRisk(renewalCase!.id);
-  return offer;
 }
 
 /** Accept an offer — the case is AGREED and the tenancy moves toward RENEWED. */
@@ -967,9 +992,10 @@ export async function acceptOffer(ctx: AuthzContext, offerId: string) {
   // we surface as a clean 409.
   try {
     await prisma.$transaction(async (tx) => {
+      await lockRenewalCase(tx, ctx.workspaceId, renewalCaseId);
       await enforceOwnerApproval(tx, ctx.workspaceId, offerId);
       const claim = await tx.offer.updateMany({
-        where: { id: offerId, status: { in: ["SENT", "COUNTERED"] } },
+        where: { id: offerId, workspaceId: ctx.workspaceId, status: { in: ["SENT", "COUNTERED"] } },
         data: { status: "ACCEPTED" },
       });
       if (claim.count !== 1) {
@@ -983,6 +1009,29 @@ export async function acceptOffer(ctx: AuthzContext, offerId: string) {
         where: { id: renewalCaseId },
         data: { status: "AGREED", decidedOfferId: offerId, currentOfferId: offerId },
       });
+      await tryMoveTenancy(ctx, tenancyId, "RENEWED", tx);
+      await recordEvidence({
+        workspaceId: ctx.workspaceId,
+        type: "OFFER_ACCEPTED",
+        actorType: ctx.isStaff ? "STAFF" : "USER",
+        actorId: ctx.userId,
+        onBehalfOfId: ctx.onBehalfOfId,
+        scopeType: "OFFER",
+        scopeId: offerId,
+        tenancyId,
+        propertyId: tenancy!.propertyId,
+        payload: { version: offer!.version, annualRent: Number(offer!.annualRent) },
+      }, tx);
+      await recordAudit({
+        workspaceId: ctx.workspaceId,
+        actorType: ctx.isStaff ? "STAFF" : "USER",
+        actorId: ctx.userId,
+        onBehalfOfId: ctx.onBehalfOfId,
+        verb: "renewal.accept_offer",
+        objectType: "Offer",
+        objectId: offerId,
+      }, tx);
+      await evaluateRenewalRisk(renewalCaseId, tx);
     });
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
@@ -990,29 +1039,6 @@ export async function acceptOffer(ctx: AuthzContext, offerId: string) {
     }
     throw e;
   }
-  await tryMoveTenancy(ctx, tenancyId, "RENEWED");
-  await recordEvidence({
-    workspaceId: ctx.workspaceId,
-    type: "OFFER_ACCEPTED",
-    actorType: ctx.isStaff ? "STAFF" : "USER",
-    actorId: ctx.userId,
-    onBehalfOfId: ctx.onBehalfOfId,
-    scopeType: "OFFER",
-    scopeId: offerId,
-    tenancyId,
-    propertyId: tenancy!.propertyId,
-    payload: { version: offer!.version, annualRent: Number(offer!.annualRent) },
-  });
-  await recordAudit({
-    workspaceId: ctx.workspaceId,
-    actorType: ctx.isStaff ? "STAFF" : "USER",
-    actorId: ctx.userId,
-    onBehalfOfId: ctx.onBehalfOfId,
-    verb: "renewal.accept_offer",
-    objectType: "Offer",
-    objectId: offerId,
-  });
-  await evaluateRenewalRisk(renewalCaseId);
   return offer;
 }
 
@@ -1023,10 +1049,11 @@ export async function sendOfferToTenant(ctx: AuthzContext, offerId: string) {
   require_(ctx, "renewals.write");
   const offer = await prisma.offer.findUnique({ where: { id: offerId } });
   assertSameWorkspace(ctx, offer);
-  if (!offer!.tenancyId) throw new AuthzError("Not a renewal offer", 422);
+  if (!offer!.tenancyId || !offer!.renewalCaseId) throw new AuthzError("Not a renewal offer", 422);
   const tenancy = await getTenancy(ctx, offer!.tenancyId); // enforces client scope
 
   return prisma.$transaction(async (tx) => {
+    await lockRenewalCase(tx, ctx.workspaceId, offer!.renewalCaseId!);
     await enforceOwnerApproval(tx, ctx.workspaceId, offerId);
     // Serialize competing submissions for this version. Link, queue entry and
     // receipts must either all exist or all roll back.
@@ -1182,44 +1209,58 @@ async function applyTenantOfferResponse(
     if (!(input.annualRent && input.annualRent > 0) || !input.paymentSchedule) {
       throw new AuthzError("A counter needs a rent and a payment schedule", 422);
     }
-    await prisma.offer.updateMany({
-      where: { renewalCaseId, status: { in: ["SENT", "COUNTERED"] } },
-      data: { status: "SUPERSEDED" },
-    });
-    // scope-audit: offer pre-validated by callers — respondToOfferViaLink (secure-link
-    // token) and respondToOfferAsTenant (getTenancy contact-scope gate).
-    const last = await prisma.offer.findFirst({ where: { renewalCaseId }, orderBy: { version: "desc" } });
-    const capture = renewalCase ? await resolveRenewalIndexCapture(renewalCase) : null;
-    const permittedMaxSnapshot = capture?.permittedNewRentMax ?? null;
-    const indexCitation = capture ? indexCitationFrom(capture) : undefined;
-    const created = await prisma.offer.create({
-      data: {
+    const annualRent = input.annualRent;
+    const paymentSchedule = input.paymentSchedule;
+    await prisma.$transaction(async (tx) => {
+      await lockRenewalCase(tx, workspaceId, renewalCaseId);
+      // Only the still-current landlord proposal can be countered.
+      const current = await tx.renewalCase.findFirst({
+        where: { id: renewalCaseId, workspaceId, status: "NEGOTIATING", currentOfferId: offer.id },
+      });
+      const openOffer = await tx.offer.findFirst({
+        where: { id: offer.id, workspaceId, renewalCaseId, tenancyId, status: "SENT", party: "LANDLORD" },
+        select: { id: true },
+      });
+      if (!current || !openOffer) throw new AuthzError("This offer is no longer open", 409);
+      await tx.offer.updateMany({
+        where: { renewalCaseId, status: { in: ["SENT", "COUNTERED"] } },
+        data: { status: "SUPERSEDED" },
+      });
+      // scope-audit: offer pre-validated by callers — respondToOfferViaLink (secure-link
+      // token) and respondToOfferAsTenant (getTenancy contact-scope gate).
+      const last = await tx.offer.findFirst({ where: { renewalCaseId }, orderBy: { version: "desc" } });
+      const capture = await resolveRenewalIndexCapture(current);
+      const permittedMaxSnapshot = capture?.permittedNewRentMax ?? null;
+      const indexCitation = capture ? indexCitationFrom(capture) : undefined;
+      const created = await tx.offer.create({
+        data: {
+          workspaceId,
+          renewalCaseId,
+          tenancyId,
+          version: (last?.version ?? 0) + 1,
+          party: "TENANT",
+          annualRent: new Prisma.Decimal(annualRent),
+          paymentSchedule,
+          paymentMethod: input.paymentMethod ?? null,
+          note: input.note ?? null,
+          status: "COUNTERED",
+          viaSecureLinkId: source.viaSecureLinkId ?? null,
+          permittedMaxSnapshot,
+          indexCaptureId: capture?.id ?? null,
+          indexCitation,
+        },
+      });
+      await tx.renewalCase.update({ where: { id: renewalCaseId }, data: { status: "NEGOTIATING", currentOfferId: created.id } });
+      await recordEvidence({
         workspaceId,
-        renewalCaseId,
+        type: "OFFER_COUNTERED",
+        ...actor,
+        scopeType: "OFFER",
+        scopeId: created.id,
         tenancyId,
-        version: (last?.version ?? 0) + 1,
-        party: "TENANT",
-        annualRent: new Prisma.Decimal(input.annualRent),
-        paymentSchedule: input.paymentSchedule,
-        paymentMethod: input.paymentMethod ?? null,
-        note: input.note ?? null,
-        status: "COUNTERED",
-        viaSecureLinkId: source.viaSecureLinkId ?? null,
-        permittedMaxSnapshot,
-        indexCaptureId: capture?.id ?? null,
-        indexCitation,
-      },
-    });
-    await prisma.renewalCase.update({ where: { id: renewalCaseId }, data: { status: "NEGOTIATING", currentOfferId: created.id } });
-    await recordEvidence({
-      workspaceId,
-      type: "OFFER_COUNTERED",
-      ...actor,
-      scopeType: "OFFER",
-      scopeId: created.id,
-      tenancyId,
-      propertyId,
-      payload: { version: created.version, annualRent: input.annualRent, paymentSchedule: input.paymentSchedule, viaLink },
+        propertyId,
+        payload: { version: created.version, annualRent: input.annualRent, paymentSchedule: input.paymentSchedule, viaLink },
+      }, tx);
     });
   } else if (input.action === "ACCEPT") {
     // Same hardening as acceptOffer: a guarded claim so only a still-open offer
@@ -1230,8 +1271,9 @@ async function applyTenantOfferResponse(
     // unify this with acceptOffer behind one guarded transitions writer.
     try {
       await prisma.$transaction(async (tx) => {
+        await lockRenewalCase(tx, workspaceId, renewalCaseId);
         const claim = await tx.offer.updateMany({
-          where: { id: offer.id, status: { in: ["SENT", "COUNTERED"] } },
+          where: { id: offer.id, workspaceId, status: { in: ["SENT", "COUNTERED"] } },
           data: { status: "ACCEPTED" },
         });
         if (claim.count !== 1) throw new AuthzError("This offer is no longer open", 409);
@@ -1243,6 +1285,34 @@ async function applyTenantOfferResponse(
           where: { id: renewalCaseId },
           data: { status: "AGREED", decidedOfferId: offer.id, currentOfferId: offer.id },
         });
+        const tenancy = await tx.tenancy.findUnique({ where: { id: tenancyId, workspaceId, archivedAt: null } });
+        if (tenancy && RENEW_FROM.has(tenancy.status)) {
+          const moved = await tx.tenancy.updateMany({
+            where: { id: tenancyId, workspaceId, archivedAt: null, status: tenancy.status },
+            data: { status: "RENEWED" },
+          });
+          if (moved.count) await recordEvidence({
+            workspaceId,
+            type: "FIELD_CORRECTED",
+            ...actor,
+            scopeType: "TENANCY",
+            scopeId: tenancyId,
+            tenancyId,
+            propertyId,
+            payload: { field: "status", from: tenancy.status, to: "RENEWED" },
+          }, tx);
+        }
+        await recordEvidence({
+          workspaceId,
+          type: "OFFER_ACCEPTED",
+          ...actor,
+          scopeType: "OFFER",
+          scopeId: offer.id,
+          tenancyId,
+          propertyId,
+          payload: { version: offer.version, viaLink },
+        }, tx);
+        await evaluateRenewalRisk(renewalCaseId, tx);
       });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
@@ -1250,30 +1320,7 @@ async function applyTenantOfferResponse(
       }
       throw e;
     }
-    const tenancy = await prisma.tenancy.findUnique({ where: { id: tenancyId } });
-    if (tenancy && RENEW_FROM.has(tenancy.status)) {
-      await prisma.tenancy.update({ where: { id: tenancyId }, data: { status: "RENEWED" } });
-      await recordEvidence({
-        workspaceId,
-        type: "FIELD_CORRECTED",
-        ...actor,
-        scopeType: "TENANCY",
-        scopeId: tenancyId,
-        tenancyId,
-        propertyId,
-        payload: { field: "status", from: tenancy.status, to: "RENEWED" },
-      });
-    }
-    await recordEvidence({
-      workspaceId,
-      type: "OFFER_ACCEPTED",
-      ...actor,
-      scopeType: "OFFER",
-      scopeId: offer.id,
-      tenancyId,
-      propertyId,
-      payload: { version: offer.version, viaLink },
-    });
+    return;
   } else {
     // ASK — log the tenant's question against the case record.
     await recordEvidence({
@@ -1381,6 +1428,8 @@ export async function mintRenewedTenancy(ctx: AuthzContext, input: MintRenewedTe
   // created in the same tx (a failed create rolls the claim back), and
   // Tenancy.renewsFromTenancyId @unique is the final DB backstop.
   return prisma.$transaction(async (tx) => {
+    await lockRenewalCase(tx, ctx.workspaceId, rc!.id);
+    await lockTenancyWrites(tx, ctx.workspaceId);
     await enforceOwnerApproval(tx, ctx.workspaceId, offerId);
     const claim = await tx.renewalCase.updateMany({
       where: { id: rc!.id, workspaceId: ctx.workspaceId, status: "AGREED", decidedOfferId: offerId, renewedTenancyId: null },
@@ -1410,6 +1459,10 @@ export async function mintRenewedTenancy(ctx: AuthzContext, input: MintRenewedTe
     }
     if (chequeCount) require_(ctx, "payments.write");
 
+    await validateTenancyWrite(tx, ctx, {
+      propertyId: rc!.propertyId, startDate, endDate: actualEnd, annualRent,
+      noticePeriodDays: input.noticePeriodDays, contractDocId: input.contractDocId ?? undefined,
+    }, predecessor.id);
     const created = await tx.tenancy.create({
       data: {
         workspaceId: ctx.workspaceId,

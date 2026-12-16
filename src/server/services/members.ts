@@ -1,9 +1,10 @@
-import type { Bundle, Role } from "@prisma/client";
+import type { Bundle, Prisma, Role } from "@prisma/client";
 import { prisma } from "../db";
 import { type AuthzContext, AuthzError, hasCapability, pickMembership, require_ } from "../authz";
 import { GRANT_HONORED_BUNDLES } from "../capabilities";
 import { recordAudit } from "../audit";
-import { generateToken, hashPassword, hashToken, PasswordPolicyError } from "../crypto";
+import { generateToken, hashToken } from "../crypto";
+import { requestPasswordReset, sessionUser } from "../auth";
 import {
   inviteableSeatsFor,
   inviteSeatCopyFor,
@@ -126,13 +127,13 @@ async function listOwnerContactsForInvite(
 }
 
 /** Fail-closed: the contact must be a live OWNER in this workspace, with no live LANDLORD seat. */
-async function assertOwnerInviteContact(workspaceId: string, contactId: string): Promise<void> {
-  const contact = await prisma.contact.findFirst({
+async function assertOwnerInviteContact(workspaceId: string, contactId: string, db: Prisma.TransactionClient = prisma): Promise<void> {
+  const contact = await db.contact.findFirst({
     where: { id: contactId, workspaceId, kind: "OWNER", archivedAt: null },
     select: { id: true },
   });
   if (!contact) throw new AuthzError("Not found", 404);
-  const seated = await prisma.membership.findFirst({
+  const seated = await db.membership.findFirst({
     where: { workspaceId, role: "LANDLORD", subjectContactId: contactId, revokedAt: null },
     select: { id: true },
   });
@@ -152,6 +153,10 @@ export async function inviteMember(
   require_(ctx, "members.invite");
   const normalized = args.email.trim().toLowerCase();
   if (!normalized) throw new AuthzError("Email required", 422);
+  const existingUser = await prisma.user.findUnique({
+    where: { email: normalized }, select: { id: true, isPlatformAdmin: true },
+  });
+  if (existingUser?.isPlatformAdmin) throw new AuthzError("This account cannot hold a workspace seat.", 422);
   if (!isInviteableSeat(args.role)) {
     throw new AuthzError("That seat is not invited from here.", 422);
   }
@@ -196,7 +201,6 @@ export async function inviteMember(
   if (live) throw new AuthzError("An invitation is already outstanding for this email.", 409);
 
   if (args.role !== "ORG_ADMIN") {
-    const existingUser = await prisma.user.findUnique({ where: { email: normalized }, select: { id: true } });
     if (existingUser) {
       const member = await prisma.membership.findFirst({
         where: { workspaceId: ctx.workspaceId, userId: existingUser.id, revokedAt: null },
@@ -250,8 +254,8 @@ async function seatOrReactivate(args: {
   userId: string;
   role: Role;
   subjectContactId?: string | null;
-}): Promise<void> {
-  const existing = await prisma.membership.findUnique({
+}, db: Prisma.TransactionClient): Promise<void> {
+  const existing = await db.membership.findUnique({
     where: {
       workspaceId_userId_role: {
         workspaceId: args.workspaceId,
@@ -266,13 +270,13 @@ async function seatOrReactivate(args: {
   const landlordFields =
     args.role === "LANDLORD" ? { subjectContactId: args.subjectContactId ?? null } : {};
   if (existing) {
-    await prisma.membership.update({
+    await db.membership.update({
       where: { id: existing.id },
       data: { revokedAt: null, ...landlordFields },
     });
     return;
   }
-  await prisma.membership.create({
+  await db.membership.create({
     data: {
       workspaceId: args.workspaceId,
       userId: args.userId,
@@ -283,116 +287,126 @@ async function seatOrReactivate(args: {
 }
 
 /**
- * Public accept (no AuthzContext — the invitee is not yet signed in). Validates the token,
- * creates the membership for in-org invites (seat-zero memberships already exist), and marks the
- * invite used. The invitee sets a password here — the operator never set a credential.
+ * First-time credential enrollment is authorized by a distinct secret delivered
+ * only to the invited mailbox. The workspace inviter can see the invite URL,
+ * never the enrollment token. Existing accounts use ordinary sign-in/recovery.
  */
-export async function acceptInvite(
-  token: string,
-  opts?: { name?: string; confirmEmail?: string; password?: string },
-): Promise<{ workspaceId: string; userId: string; isPlatformAdmin: boolean; intendedRole: Role | null }> {
-  const invite = await prisma.workspaceInvite.findUnique({ where: { tokenHash: hashToken(token) } });
-  if (!invite) throw new AuthzError("Invalid invite", 404);
-  if (invite.revokedAt) throw new AuthzError("This invite was revoked", 410);
-  if (invite.acceptedAt) throw new AuthzError("This invite was already used", 410);
-  if (invite.expiresAt.getTime() < Date.now()) throw new AuthzError("This invite has expired", 410);
-  if (opts?.confirmEmail && opts.confirmEmail.trim().toLowerCase() !== invite.email) {
-    throw new AuthzError("That email does not match this invite", 403);
-  }
-
-  // Never overwrite an existing account — upsert by the invited email, create if new.
-  const user = await prisma.user.upsert({
+export async function requestInviteEnrollment(token: string, requestOrigin?: string | null): Promise<void> {
+  const invite = await peekInvite(token);
+  if (!invite?.valid) return;
+  await prisma.user.upsert({
     where: { email: invite.email },
-    update: opts?.name ? { name: opts.name } : {},
-    create: { email: invite.email, name: opts?.name ?? invite.email },
+    update: {},
+    create: { email: invite.email, name: invite.email },
   });
+  await requestPasswordReset(invite.email, requestOrigin, { inviteToken: token });
+}
 
-  if (!user.passwordHash && !opts?.password) {
-    throw new AuthzError("Set a password to accept this invitation.", 422);
-  }
-  if (opts?.password) {
-    try {
-      const passwordHash = await hashPassword(opts.password);
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { passwordHash, passwordSetAt: new Date(), failedLoginCount: 0, loginLockedUntil: null },
-      });
-    } catch (e) {
-      if (e instanceof PasswordPolicyError) throw new AuthzError(e.message, 422);
-      throw e;
+/** Join using an independently authenticated account. The invite grants a seat, not identity. */
+export async function acceptInvite(token: string, sessionToken: string | undefined) {
+  return prisma.$transaction(async (tx) => {
+    const sessionAccount = await sessionUser(sessionToken, tx);
+    if (!sessionAccount?.passwordHash || sessionAccount.isPlatformAdmin) {
+      throw new AuthzError("Sign in as the invited account to join.", 403);
     }
-  }
-
-  if (!invite.platformIssued) {
-    const seat: Role | null =
-      invite.intendedRole ?? (invite.intendedBundles.includes("ORG_ADMIN") ? "ORG_ADMIN" : null);
-    if (!seat || !isInviteableSeat(seat)) {
-      throw new AuthzError("Unsupported invite", 422);
+    // Serialize with password recovery, then re-check the live session.
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${sessionAccount.id} FOR UPDATE`;
+    const user = await sessionUser(sessionToken, tx);
+    if (!user?.passwordHash || user.isPlatformAdmin) {
+      throw new AuthzError("Sign in as the invited account to join.", 403);
     }
-
-    const existing = await prisma.membership.findMany({
-      where: { workspaceId: invite.workspaceId, userId: user.id, revokedAt: null },
+    const invite = await tx.workspaceInvite.findUnique({ where: { tokenHash: hashToken(token) } });
+    if (!invite || invite.email !== user.email) {
+      throw new AuthzError("Sign in as the invited account to join.", 403);
+    }
+    await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id = ${invite.workspaceId} FOR UPDATE`;
+    const workspace = await tx.workspace.findUnique({ where: { id: invite.workspaceId } });
+    if (!workspace || workspace.suspendedAt || workspace.archivedAt) {
+      throw new AuthzError("This invitation is no longer available.", 410);
+    }
+    const now = new Date();
+    const claim = await tx.workspaceInvite.updateMany({
+      where: { id: invite.id, revokedAt: null, acceptedAt: null, expiresAt: { gt: now } },
+      data: { acceptedAt: now, acceptedUserId: user.id },
     });
+    if (claim.count !== 1) throw new AuthzError("This invitation is no longer available.", 410);
 
-    if (seat === "ORG_ADMIN") {
-      // If the invitee is already a member, OVERLAY the ORG_ADMIN people-power onto their
-      // resolved membership — minting a second ORG_ADMIN membership would let pickMembership mask
-      // their real role. A genuinely new person gets a fresh office-admin membership.
-      if (existing.length === 0) {
+    if (!invite.platformIssued) {
+      const seat: Role | null =
+        invite.intendedRole ?? (invite.intendedBundles.includes("ORG_ADMIN") ? "ORG_ADMIN" : null);
+      if (!seat || !isInviteableSeat(seat)) {
+        throw new AuthzError("Unsupported invite", 422);
+      }
+
+      const existing = await tx.membership.findMany({
+        where: { workspaceId: invite.workspaceId, userId: user.id, revokedAt: null },
+      });
+
+      if (seat === "ORG_ADMIN") {
+        // If the invitee is already a member, OVERLAY the ORG_ADMIN people-power onto their
+        // resolved membership — minting a second ORG_ADMIN membership would let pickMembership mask
+        // their real role. A genuinely new person gets a fresh office-admin membership.
+        if (existing.length === 0) {
+          await seatOrReactivate({
+            workspaceId: invite.workspaceId,
+            userId: user.id,
+            role: "ORG_ADMIN",
+          }, tx);
+        } else {
+          const target = pickMembership(existing)!;
+          const alreadyAdmin =
+            target.role === "ORG_ADMIN" ||
+            (await tx.membershipGrant.findFirst({
+              where: { membershipId: target.id, bundle: "ORG_ADMIN", revokedAt: null },
+            })) !== null;
+          if (!alreadyAdmin) {
+            await tx.membershipGrant.create({
+              data: { membershipId: target.id, bundle: "ORG_ADMIN", grantedById: invite.invitedById ?? user.id },
+            });
+          }
+        }
+      } else {
+        if (existing.length > 0) {
+          throw new AuthzError("That person is already a member of this workspace.", 409);
+        }
+        if (seat === "LANDLORD") {
+          if (!invite.subjectContactId) throw new AuthzError("Owner invite is missing its contact.", 422);
+          await assertOwnerInviteContact(invite.workspaceId, invite.subjectContactId, tx);
+        }
         await seatOrReactivate({
           workspaceId: invite.workspaceId,
           userId: user.id,
-          role: "ORG_ADMIN",
-        });
-      } else {
-        const target = pickMembership(existing)!;
-        const alreadyAdmin =
-          target.role === "ORG_ADMIN" ||
-          (await prisma.membershipGrant.findFirst({
-            where: { membershipId: target.id, bundle: "ORG_ADMIN", revokedAt: null },
-          })) !== null;
-        if (!alreadyAdmin) {
-          await prisma.membershipGrant.create({
-            data: { membershipId: target.id, bundle: "ORG_ADMIN", grantedById: invite.invitedById ?? user.id },
-          });
-        }
+          role: seat,
+          subjectContactId: seat === "LANDLORD" ? invite.subjectContactId : null,
+        }, tx);
       }
     } else {
-      if (existing.length > 0) {
-        throw new AuthzError("That person is already a member of this workspace.", 409);
+      if (invite.intendedRole !== "WORKSPACE_ADMIN" || !invite.intendedBundles.includes("PRINCIPAL")) {
+        throw new AuthzError("Unsupported invite", 422);
       }
-      if (seat === "LANDLORD") {
-        if (!invite.subjectContactId) throw new AuthzError("Owner invite is missing its contact.", 422);
-        await assertOwnerInviteContact(invite.workspaceId, invite.subjectContactId);
-      }
-      await seatOrReactivate({
-        workspaceId: invite.workspaceId,
-        userId: user.id,
-        role: seat,
-        subjectContactId: seat === "LANDLORD" ? invite.subjectContactId : null,
+      // Legacy seat-zero invites may already have seated the principal. New invites
+      // defer seating until the independently authenticated recipient accepts.
+      const existing = await tx.membership.findUnique({
+        where: { workspaceId_userId_role: {
+          workspaceId: invite.workspaceId, userId: user.id, role: "WORKSPACE_ADMIN",
+        } },
       });
+      if (!existing || existing.revokedAt) {
+        await seatOrReactivate({
+          workspaceId: invite.workspaceId, userId: user.id, role: "WORKSPACE_ADMIN",
+        }, tx);
+      }
     }
-  }
-
-  await prisma.workspaceInvite.update({
-    where: { id: invite.id },
-    data: { acceptedAt: new Date(), acceptedUserId: user.id },
+    await recordAudit({
+      workspaceId: invite.workspaceId,
+      actorType: "USER",
+      actorId: user.id,
+      verb: "invite.accept",
+      objectType: "WorkspaceInvite",
+      objectId: invite.id,
+    }, tx);
+    return { workspaceId: invite.workspaceId, userId: user.id };
   });
-  await recordAudit({
-    workspaceId: invite.workspaceId,
-    actorType: "USER",
-    actorId: user.id,
-    verb: "invite.accept",
-    objectType: "WorkspaceInvite",
-    objectId: invite.id,
-  });
-  return {
-    workspaceId: invite.workspaceId,
-    userId: user.id,
-    isPlatformAdmin: user.isPlatformAdmin,
-    intendedRole:
-      invite.intendedRole ?? (invite.intendedBundles.includes("ORG_ADMIN") ? "ORG_ADMIN" : null),
-  };
 }
 
 /** Public, read-only invite preview for the accept screen (the token is the secret that authorises it). */
@@ -420,12 +434,13 @@ export async function peekInvite(
   });
   if (!invite) return null;
   const [ws, owner] = await Promise.all([
-    prisma.workspace.findUnique({ where: { id: invite.workspaceId }, select: { name: true } }),
+    prisma.workspace.findUnique({ where: { id: invite.workspaceId }, select: { name: true, archivedAt: true, suspendedAt: true } }),
     invite.subjectContactId
       ? prisma.contact.findUnique({ where: { id: invite.subjectContactId }, select: { name: true } })
       : Promise.resolve(null),
   ]);
-  const valid = !invite.acceptedAt && !invite.revokedAt && invite.expiresAt.getTime() > Date.now();
+  const valid = !!ws && !ws.archivedAt && !ws.suspendedAt &&
+    !invite.acceptedAt && !invite.revokedAt && invite.expiresAt.getTime() > Date.now();
   const intendedRole =
     invite.intendedRole ?? (invite.intendedBundles.includes("ORG_ADMIN") ? "ORG_ADMIN" : null);
   return {

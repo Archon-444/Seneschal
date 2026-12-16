@@ -18,6 +18,7 @@ import { validateLinkToken } from "../../src/server/services/secureLinks";
 import { authDir, authState, manifestPath, type E2EManifest } from "./paths";
 
 import { resolveE2eEnvironment } from "./testEnvironment";
+import { resetFixtureDatabaseSql } from "../../scripts/testDatabase";
 
 const { databaseUrl } = resolveE2eEnvironment(process.env);
 const prisma = new PrismaClient({ datasourceUrl: databaseUrl });
@@ -28,13 +29,7 @@ function day(offset: number): Date {
 }
 
 async function resetTestDatabase() {
-  await prisma.$executeRawUnsafe(`
-    DO $$ DECLARE r RECORD;
-    BEGIN
-      FOR r IN (SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations')
-      LOOP EXECUTE 'TRUNCATE TABLE "' || r.tablename || '" CASCADE'; END LOOP;
-    END $$;
-  `);
+  await prisma.$executeRawUnsafe(resetFixtureDatabaseSql);
 }
 
 async function ensureMembership(

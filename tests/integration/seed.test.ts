@@ -13,7 +13,9 @@ async function gallery() {
   return prisma.workspace.findFirstOrThrow({ where: { name: "Example", type: "FIDUCIARY" } });
 }
 
-describe("runSeed — access-model gallery", () => {
+// The fixtures make hundreds of writes and perform several password hashes.
+// Give slow runners time to finish before the next test truncates the database.
+describe("runSeed — access-model gallery", { timeout: 20_000 }, () => {
   beforeEach(async () => {
     await resetDb();
   });

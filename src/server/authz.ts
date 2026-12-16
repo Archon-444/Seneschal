@@ -77,6 +77,7 @@ export class AuthzError extends Error {
 export async function authz(userId: string, workspaceId: string): Promise<AuthzContext> {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw new AuthzError("Unknown user", 401);
+  if (user.isPlatformAdmin) throw new AuthzError("No access to the customer workspace");
 
   // A user may hold more than one role in a workspace (the @@unique key is on
   // [workspaceId, userId, role]); pick one deterministically by precedence rather

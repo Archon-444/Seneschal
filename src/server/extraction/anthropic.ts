@@ -1,4 +1,5 @@
-import type { ExtractionFields, ExtractionProvider } from "../services/extraction";
+import type { ExtractionProvider } from "../services/extraction";
+import { validateExternalExtraction } from "./validate";
 import { EXTRACTION_PROMPT } from "./prompt";
 
 // LLM vision extraction provider (D13). Sends the document to the Claude API
@@ -11,6 +12,7 @@ export function anthropicProvider(): ExtractionProvider {
       const model = "claude-sonnet-4-6";
       const res = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
+        signal: AbortSignal.timeout(25_000),
         headers: {
           "x-api-key": process.env.ANTHROPIC_API_KEY ?? "",
           "anthropic-version": "2023-06-01",
@@ -38,12 +40,10 @@ export function anthropicProvider(): ExtractionProvider {
           ],
         }),
       });
-      if (!res.ok) throw new Error(`Anthropic API ${res.status}: ${await res.text()}`);
+      if (!res.ok) throw new Error(`Anthropic API ${res.status}`);
       const body = (await res.json()) as { content: { type: string; text?: string }[] };
       const text = body.content.find((c) => c.type === "text")?.text ?? "";
-      const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
-      const parsed = JSON.parse(json) as { fields: ExtractionFields };
-      return { model, fields: parsed.fields };
+      return { model, fields: validateExternalExtraction(text) };
     },
   };
 }

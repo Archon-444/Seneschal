@@ -1,3 +1,4 @@
+import { currentUser } from "@/server/auth/request";
 import { peekInvite } from "@/server/services/members";
 import { Logo } from "@/components/Logo";
 import { AcceptForm } from "./AcceptForm";
@@ -6,27 +7,26 @@ import type { Role } from "@prisma/client";
 function inviteBlurb(role: Role | null, ownerContactName: string | null): string {
   switch (role) {
     case "ORG_ADMIN":
-      return "You've been invited as an office admin. Confirm your details and choose a password to join this workspace.";
+      return "You've been invited as an office admin. Sign in with the invited email to join this workspace.";
     case "MANAGER":
-      return "You've been invited as staff. Confirm your details and choose a password to join this workspace.";
+      return "You've been invited as staff. Sign in with the invited email to join this workspace.";
     case "MANAGING_AGENT":
-      return "You've been invited as an agent. Confirm your details and choose a password. Your office assigns the properties you work on.";
+      return "You've been invited as an agent. Sign in with the invited email. Your office assigns the properties you work on.";
     case "LANDLORD":
       return ownerContactName
-        ? `You've been invited as an owner (${ownerContactName}). Confirm your details and choose a password. You'll see the properties recorded against your name.`
-        : "You've been invited as an owner. Confirm your details and choose a password. You'll see the properties recorded against your name.";
+        ? `You've been invited as an owner (${ownerContactName}). Sign in with the invited email. You'll see the properties recorded against your name.`
+        : "You've been invited as an owner. Sign in with the invited email. You'll see the properties recorded against your name.";
     case "WORKSPACE_ADMIN":
-      return "You've been invited to administer this workspace. Confirm your details and choose a password.";
+      return "You've been invited to administer this workspace. Sign in with the invited email.";
     default:
-      return "Confirm your details and choose a password to join this workspace.";
+      return "Sign in with the invited email to join this workspace.";
   }
 }
 
-// Public invite-accept (F-Admin §7). The invitee confirms email and sets a password;
-// the operator set no credential.
+// The invite identifies a seat, not the user. The recipient authenticates separately.
 export default async function InvitePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const invite = await peekInvite(token);
+  const [invite, user] = await Promise.all([peekInvite(token), currentUser()]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-ivory-50 px-4 py-10">
@@ -44,7 +44,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
             <>
               <h1 className="text-base font-semibold text-navy-900">Join {invite.workspaceName}</h1>
               <p className="mb-4 mt-1 text-sm text-muted">{inviteBlurb(invite.intendedRole, invite.ownerContactName)}</p>
-              <AcceptForm token={token} email={invite.email} />
+              <AcceptForm token={token} email={invite.email} signedIn={user?.email === invite.email && !user.isPlatformAdmin} />
             </>
           )}
         </div>

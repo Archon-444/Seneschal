@@ -7,16 +7,9 @@ import * as documents from "@/server/services/documents";
 import * as secureLinks from "@/server/services/secureLinks";
 import { signedFileUrl } from "@/server/storage";
 
-// Issue #55 — archiving a document has to revoke access that was already
-// handed out, not just hide the row from future lists. The signed download URL
-// is bearer-style: once minted it is valid until it expires, so the only thing
-// standing between an archived document and a download is readDocumentBytes
-// returning null. This drives the real route handler with a genuinely valid
-// signature so nothing but the archive state can be doing the refusing.
-
-vi.mock("next/headers", () => ({
-  headers: async () => new Map(),
-  cookies: async () => ({ get: () => undefined }),
+// Archiving an otherwise authorized document invalidates already issued links.
+vi.mock("@/server/auth/request", () => ({
+  requireCtx: async () => W.ctx,
 }));
 
 const { GET } = await import("@/app/api/v1/files/[id]/route");
@@ -56,7 +49,7 @@ async function uploadedViaPublicLink() {
 }
 
 function fetchSigned(docId: string): Promise<Response> {
-  const path = signedFileUrl(docId);
+  const path = signedFileUrl(docId, W.ctx);
   const req = new NextRequest(new URL(path, "https://seneschal.test"));
   return GET(req, { params: Promise.resolve({ id: docId }) });
 }

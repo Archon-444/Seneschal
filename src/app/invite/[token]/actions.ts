@@ -1,33 +1,37 @@
 "use server";
 
-import { headers } from "next/headers";
-import { acceptInvite } from "@/server/services/members";
-import { createSession } from "@/server/auth";
-import { establishSessionCookie, landSignedIn } from "@/server/auth/request";
+import { cookies, headers } from "next/headers";
+import { acceptInvite, requestInviteEnrollment } from "@/server/services/members";
+import { landSignedIn, SESSION_COOKIE, WORKSPACE_COOKIE } from "@/server/auth/request";
+import { AuthzError } from "@/server/authz";
+import { consumeRateLimit } from "@/server/services/rateLimit";
+import { dispatchPending } from "@/server/outbox";
+import { handlers } from "@/server/outbox/runner";
 
-export type AcceptState = { error: string } | null;
+export type AcceptState = { error?: string; sent?: true } | null;
 
 export async function acceptInviteAction(_prev: AcceptState, formData: FormData): Promise<AcceptState> {
-  const token = String(formData.get("token"));
-  const name = String(formData.get("name") ?? "").trim();
-  const confirmEmail = String(formData.get("confirmEmail") ?? "").trim();
-  const password = String(formData.get("password") ?? "");
-  const confirm = String(formData.get("confirm") ?? "");
-  if (password !== confirm) return { error: "Passwords do not match." };
+  const jar = await cookies();
   try {
-    const { userId, isPlatformAdmin } = await acceptInvite(token, {
-      name: name || undefined,
-      confirmEmail: confirmEmail || undefined,
-      password,
+    const { workspaceId } = await acceptInvite(String(formData.get("token") ?? ""), jar.get(SESSION_COOKIE)?.value);
+    jar.set(WORKSPACE_COOKIE, workspaceId, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
     });
-    const h = await headers();
-    const sessionToken = await createSession(userId, isPlatformAdmin, {
-      ip: h.get("x-forwarded-for") ?? undefined,
-      device: h.get("user-agent") ?? undefined,
-    });
-    await establishSessionCookie(sessionToken);
   } catch (e) {
-    return { error: e instanceof Error ? e.message : "Could not accept this invitation." };
+    return { error: e instanceof AuthzError ? e.message : "Could not accept this invitation." };
   }
   return landSignedIn();
+}
+
+export async function enrollInviteAction(_prev: AcceptState, formData: FormData): Promise<AcceptState> {
+  const h = await headers();
+  const ip = (h.get("x-forwarded-for") ?? "unknown").split(",")[0].trim() || "unknown";
+  const limiter = await consumeRateLimit(`invite-enroll-ip:${ip}`, 10, 10 * 60_000);
+  if (!limiter.ok) return { error: "Too many attempts. Please wait a few minutes and try again." };
+  await requestInviteEnrollment(String(formData.get("token") ?? ""), h.get("origin"));
+  await dispatchPending(handlers);
+  return { sent: true };
 }

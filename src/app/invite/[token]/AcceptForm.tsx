@@ -1,36 +1,44 @@
 "use client";
 
 import { useActionState } from "react";
-import { acceptInviteAction, type AcceptState } from "./actions";
-import { Field, FormStatus, inputClass } from "@/components/ui";
+import Link from "next/link";
+import { acceptInviteAction, enrollInviteAction, type AcceptState } from "./actions";
+import { FormStatus } from "@/components/ui";
 import { SubmitButton } from "@/components/SubmitButton";
 
-export function AcceptForm({ token, email }: { token: string; email: string }) {
-  const [state, action] = useActionState<AcceptState, FormData>(acceptInviteAction, null);
+export function AcceptForm({ token, email, signedIn }: { token: string; email: string; signedIn: boolean }) {
+  const [state, action] = useActionState<AcceptState, FormData>(
+    signedIn ? acceptInviteAction : enrollInviteAction,
+    null,
+  );
   return (
-    <form action={action} className="space-y-4">
-      <input type="hidden" name="token" value={token} />
-      <Field label="Your name">
-        <input name="name" className={inputClass} required autoComplete="name" />
-      </Field>
-      <Field label="Confirm your email">
-        <input
-          name="confirmEmail"
-          type="email"
-          className={inputClass}
-          defaultValue={email}
-          required
-          autoComplete="username"
-        />
-      </Field>
-      <Field label="Password" hint="At least 10 characters.">
-        <input name="password" type="password" className={inputClass} required minLength={10} autoComplete="new-password" />
-      </Field>
-      <Field label="Confirm password">
-        <input name="confirm" type="password" className={inputClass} required minLength={10} autoComplete="new-password" />
-      </Field>
-      <FormStatus error={state?.error} />
-      <SubmitButton pendingLabel="Accepting…">Set password and join</SubmitButton>
-    </form>
+    <div className="space-y-4">
+      <p className="text-sm">Invitation for {email}</p>
+      {signedIn ? (
+        <form action={action} className="space-y-4">
+          <input type="hidden" name="token" value={token} />
+          <FormStatus error={state?.error} />
+          <SubmitButton pendingLabel="Joining…">Join workspace</SubmitButton>
+        </form>
+      ) : (
+        <>
+          <p className="text-sm">
+            <Link href={`/login?invite=${encodeURIComponent(token)}`} className="underline">
+              Sign in with this email
+            </Link>{" "}if you already have a Seneschal account.
+          </p>
+          <form action={action} className="space-y-4">
+            <input type="hidden" name="token" value={token} />
+            <FormStatus error={state?.error} />
+            {state?.sent && (
+              <p role="status" className="text-sm">
+                If this account needs setup, we’ve emailed a separate setup link to the invited address.
+              </p>
+            )}
+            <SubmitButton pendingLabel="Sending…">Email me a setup link</SubmitButton>
+          </form>
+        </>
+      )}
+    </div>
   );
 }

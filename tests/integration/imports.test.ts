@@ -229,6 +229,19 @@ describe("import rollback", () => {
     expect(rows[0].status).toBe("PENDING");
   });
 
+  it("keeps the whole import intact when a payment progressed after commit", async () => {
+    const batch = await imports.createImportBatch(W.ctx, "EXCEL");
+    await imports.addImportRows(W.ctx, batch.id, [{ raw: {}, mapped: row() }]);
+    await imports.commitImportBatch(W.ctx, batch.id);
+    const payment = await prisma.paymentItem.findFirstOrThrow({ where: { workspaceId: W.workspaceId } });
+    await prisma.paymentItem.update({ where: { id: payment.id }, data: { status: "CLEARED" } });
+
+    await expect(imports.rollbackImportBatch(W.ctx, batch.id)).rejects.toThrow("since changed");
+    expect(await prisma.importBatch.findUnique({ where: { id: batch.id } })).toMatchObject({ status: "COMMITTED" });
+    expect(await prisma.tenancy.findUnique({ where: { id: payment.tenancyId } })).toMatchObject({ archivedAt: null });
+    expect(await prisma.paymentItem.findUnique({ where: { id: payment.id } })).toMatchObject({ status: "CLEARED" });
+  });
+
   it("only committed batches roll back; double commit rejected", async () => {
     const batch = await imports.createImportBatch(W.ctx, "EXCEL");
     await imports.addImportRows(W.ctx, batch.id, [{ raw: {}, mapped: row() }]);

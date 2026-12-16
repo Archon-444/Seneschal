@@ -3,8 +3,8 @@ import { prisma } from "../db";
 
 // Outbox (T0.3 + H1): request handlers never execute side effects inline —
 // they enqueue, the runner dispatches with retries. Workers claim rows
-// atomically via SELECT … FOR UPDATE SKIP LOCKED so multiple workers (or
-// multiple cold-start serverless invocations) can never dispatch the same row.
+// atomically via SELECT … FOR UPDATE SKIP LOCKED. External delivery is
+// at-least-once if a worker dies after the provider accepts a call.
 
 export type OutboxTopic = "notification.send" | "risk.evaluate" | "payments.late_check" | "whatsapp.status";
 
@@ -77,64 +77,73 @@ export type OutboxHandler = (
   ctx: { idempotencyKey: string | null },
 ) => Promise<void>;
 
-/**
- * Dispatch one batch of due outbox entries. Returns number processed.
- *
- * Claim semantics (H1):
- *  1. Release expired leases (`processing` rows whose `lockedUntil` passed) —
- *     covers crashed workers without needing a separate sweeper.
- *  2. Inside a single transaction: SELECT … FOR UPDATE SKIP LOCKED a batch of
- *     `pending` rows whose `availableAt` is due, then UPDATE them to
- *     `processing` with a fresh `lockedUntil`. Row locks give each worker a
- *     disjoint set for free — workers never overlap.
- *  3. Process each claimed row outside the claim transaction. On success flip
- *     to `dispatched`; on failure schedule a retry with exponential backoff.
- */
+/** Claim only the item about to run, including an expired lease left by a dead worker. */
+async function claimNext(db: Db): Promise<OutboxEntry | undefined> {
+  const rows = await db.$queryRaw<OutboxEntry[]>`
+    WITH next_job AS (
+      SELECT id FROM "Outbox"
+       WHERE (status = 'pending' AND "availableAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
+          OR (status = 'processing' AND "lockedUntil" <= (clock_timestamp() AT TIME ZONE 'UTC'))
+       ORDER BY "availableAt", id
+       LIMIT 1 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE "Outbox" AS job
+       SET status = 'processing',
+           "lockedUntil" = (clock_timestamp() AT TIME ZONE 'UTC') + ${LEASE_MS} * interval '1 millisecond'
+      FROM next_job
+     WHERE job.id = next_job.id
+    RETURNING job.id, job.topic, job.payload, job.attempts, job."lockedUntil", job."idempotencyKey"
+  `;
+  return rows[0];
+}
+
+/** Keep long handlers covered without reviving a lease that already expired. */
+function holdLease(entry: OutboxEntry, db: Db) {
+  let lockedUntil = entry.lockedUntil;
+  let active = true;
+  let renewal: Promise<void> | undefined;
+  const timer = setInterval(() => {
+    if (!active || renewal) return;
+    renewal = db.$queryRaw<{ lockedUntil: Date }[]>`
+      UPDATE "Outbox"
+         SET "lockedUntil" = (clock_timestamp() AT TIME ZONE 'UTC') + ${LEASE_MS} * interval '1 millisecond'
+       WHERE id = ${entry.id} AND status = 'processing' AND "lockedUntil" = (to_timestamp(${lockedUntil?.getTime() ?? 0} / 1000.0) AT TIME ZONE 'UTC')
+         AND "lockedUntil" > (clock_timestamp() AT TIME ZONE 'UTC')
+      RETURNING "lockedUntil"
+    `.then(([row]) => {
+      if (row) lockedUntil = row.lockedUntil;
+      else active = false;
+    }).catch(() => {
+      // Retry renewal if there's still time. Finalization is fenced below.
+      console.error(`[outbox] lease renewal unavailable for ${entry.id}`);
+    }).finally(() => { renewal = undefined; });
+  }, LEASE_MS / 3);
+  timer.unref();
+  return async () => {
+    clearInterval(timer);
+    await renewal;
+    return { id: entry.id, status: "processing", lockedUntil };
+  };
+}
+
+/** Dispatch up to batchSize due entries, claiming only as work starts. */
 export async function dispatchPending(
   handlers: Record<string, OutboxHandler>,
   batchSize = 20,
+  db = prisma,
+  stopAt = Number.POSITIVE_INFINITY,
 ): Promise<number> {
-  // 1. Recover crashed leases.
-  await prisma.$executeRaw`
-    UPDATE "Outbox"
-       SET status = 'pending', "lockedUntil" = NULL
-     WHERE status = 'processing' AND "lockedUntil" < now()
-  `;
-
-  // 2. Atomic claim.
-  const claimed = await prisma.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM "Outbox"
-       WHERE status = 'pending' AND "availableAt" <= now()
-       ORDER BY "availableAt" ASC
-       LIMIT ${batchSize}
-       FOR UPDATE SKIP LOCKED
-    `;
-    if (rows.length === 0) return [] as OutboxEntry[];
-    const ids = rows.map((r) => r.id);
-    const leaseUntil = new Date(Date.now() + LEASE_MS);
-    await tx.$executeRaw`
-      UPDATE "Outbox"
-         SET status = 'processing', "lockedUntil" = ${leaseUntil}
-       WHERE id = ANY(${ids}::text[])
-    `;
-    return tx.outbox.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, topic: true, payload: true, attempts: true, lockedUntil: true, idempotencyKey: true },
-    });
-  });
-
-  // 3. Process each claimed row.
   let processed = 0;
-  for (const entry of claimed) {
+  for (let i = 0; i < batchSize && Date.now() < stopAt; i++) {
+    const entry = await claimNext(db);
+    if (!entry) break;
+    const stopRenewing = holdLease(entry, db);
     const handler = handlers[entry.topic];
-    // Only the current lease holder may finalize a job, including after a slow provider call.
-    const lease = { id: entry.id, status: "processing", lockedUntil: entry.lockedUntil };
     try {
       if (!handler) throw new Error(`No handler for topic ${entry.topic}`);
       await handler(entry.payload as Record<string, unknown>, { idempotencyKey: entry.idempotencyKey });
-      await prisma.outbox.updateMany({
-        where: lease,
+      await db.outbox.updateMany({
+        where: await stopRenewing(),
         // Terminal success: scrub any transient secret from the retained payload.
         data: { status: "dispatched", attempts: { increment: 1 }, lockedUntil: null, payload: scrubTerminalPayload(entry.payload) },
       });
@@ -142,7 +151,8 @@ export async function dispatchPending(
       const attempts = entry.attempts + 1;
       const failed = err instanceof PermanentOutboxError || attempts >= MAX_ATTEMPTS;
       const payload = entry.payload as Record<string, unknown>;
-      await prisma.$transaction(async (tx) => {
+      const lease = await stopRenewing();
+      await db.$transaction(async (tx) => {
         const result = await tx.outbox.updateMany({
           where: lease,
           data: {

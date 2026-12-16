@@ -53,8 +53,12 @@ private window — no login involved. The tenant is a link-party, not a member.
 Users sign in with email + password. Policy is ≥10 characters (`MIN_PASSWORD_LENGTH`).
 Five failed guesses lock the account for 15 minutes — even the correct password
 is refused until then, and unknown emails / wrong passwords / lockouts share one
-message. Invite-accept (`/invite/[token]`) and forgot-password
-(`/login/forgot` → `/login/reset/[token]`) are the only writers of `passwordHash`.
+message. A workspace invitation grants a seat, not an identity. Existing
+accounts sign in before accepting. A first-time user requests an independent
+setup email to the invited address, sets a password via its short-lived link,
+then accepts while signed in. Password resets invalidate the account's prior
+sessions and unused recovery links. Internal document downloads require the same
+authorized account and workspace that requested the link.
 Tenants and one-shot counterparties stay on SecureLink — they never get a
 password. Never log passwords or raw reset tokens.
 
@@ -101,12 +105,14 @@ pnpm test:e2e          # Playwright: renewal walkthrough, secure links, a11y,
 
 CI (`.github/workflows/ci.yml`) runs lint, `scope-audit`, typecheck, migrate,
 fixtures, `pnpm test`, `pnpm build`, then Playwright Chromium including visual
-baselines. Local tests: `service postgresql start`, then
-`DATABASE_URL=postgresql://seneschal:seneschal@localhost:5432/seneschal_test`.
+baselines. Start local PostgreSQL, then set
+`TEST_DATABASE_URL=postgresql://seneschal:seneschal@localhost:5432/seneschal_test`.
+CI also gates newly introduced high/critical production advisories.
 
-Playwright truncates its fixtures database. Run it only against the disposable
-local database named `seneschal_test`. Unset `DATABASE_URL` or set it to the
-exact same local URL as `TEST_DATABASE_URL` (without URL options). Playwright
+Vitest integration and Playwright truncate their fixtures database. Run them
+only against a disposable loopback database named `seneschal_test` with a
+test-only database account. Unset `DATABASE_URL` or set it to the exact same local
+URL as `TEST_DATABASE_URL` (without URL options). Playwright
 starts its own local web server rather than reusing a running app, and uses
 console messaging, local file storage, and mock extraction.
 
@@ -280,6 +286,8 @@ local-dev runner. Production boots fail closed if required env is missing
 | `SEED_ON_DEPLOY` / `SEED_ADMIN_EMAIL` | optional bootstrap; the email is seated as **workspace admin**, not FIDUCIARY |
 | `SEED_DEMO_PASSWORD` | optional; production seed does not set a shared password unless this is set |
 | `EXTRACTION_PROVIDER` | `mock`, or `gemini` + `GEMINI_API_KEY`, or `anthropic` + `ANTHROPIC_API_KEY` |
+| `EXTRACTION_EXTERNAL_ENABLED` / `EXTRACTION_APPROVED_WORKSPACE_IDS` | External file processing is disabled by default. Enable only for an explicit comma-separated list of approved workspaces after confirming provider handling and retention. |
+| `EMAIL_INTAKE_ENABLED` / `EMAIL_INTAKE_DOMAIN` / `EMAIL_INTAKE_SECRET` | Leave disabled unless a trusted mail relay verifies the provider and signs the normalized request. Use a dedicated random secret and the exact intake domain. |
 | `WHATSAPP_PROVIDER` / `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_ACCESS_TOKEN` | optional outbound. All three leave the console no-op (`whatsappConfigured()`). Real Meta sends may go out even if the webhook secrets are unset |
 | `WHATSAPP_VERIFY_TOKEN` / `WHATSAPP_APP_SECRET` | optional webhook (GET handshake / POST HMAC). Do not gate outbound. Full channel = all five (`docs/whatsapp-readiness.md`) |
 

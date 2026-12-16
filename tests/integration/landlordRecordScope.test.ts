@@ -36,9 +36,9 @@ beforeEach(async () => {
     propertyId: property.id, landlordContactId: oldLl.id, startDate: new Date("2026-01-01"), endDate: new Date("2026-12-31"), annualRent: 90000, ejariNo: "OLD-1",
   })).id;
   newTenancyId = (await tenancies.createTenancy(W.ctx, {
-    propertyId: property.id, landlordContactId: newOwner.id, startDate: new Date("2026-02-01"), endDate: new Date("2027-01-31"), annualRent: 120000, ejariNo: "NEW-1",
+    propertyId: property.id, landlordContactId: newOwner.id, startDate: new Date("2027-01-01"), endDate: new Date("2027-12-31"), annualRent: 120000, ejariNo: "NEW-1",
   })).id;
-  await payments.setPaymentSchedule(W.ctx, newTenancyId, [{ seq: 1, dueDate: new Date("2026-02-15"), amount: 60000 }]);
+  await payments.setPaymentSchedule(W.ctx, newTenancyId, [{ seq: 1, dueDate: new Date("2027-01-15"), amount: 60000 }]);
 
   oldLandlord = await addMember(W.workspaceId, "LANDLORD", undefined, oldLl.id);
 });

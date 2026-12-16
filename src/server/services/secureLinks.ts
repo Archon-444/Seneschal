@@ -72,6 +72,11 @@ function findByToken(token: string) {
 export async function validateLinkToken(token: string): Promise<LinkValidation> {
   const link = await findByToken(token);
   if (!link) return { ok: false, reason: "not_found" };
+  const available = await prisma.workspace.findFirst({
+    where: { id: link.workspaceId, archivedAt: null, suspendedAt: null },
+    select: { id: true },
+  });
+  if (!available) return { ok: false, reason: "not_found" };
   if (link.revokedAt) return { ok: false, reason: "revoked" };
   if (link.expiresAt < new Date()) return { ok: false, reason: "expired" };
   if (link.maxUses != null && link.useCount >= link.maxUses) {
@@ -103,7 +108,12 @@ export async function consumeLinkUse(
        SET "useCount" = "useCount" + 1
      WHERE id = ${linkId}
        AND "revokedAt" IS NULL
-       AND "expiresAt" > now()
+       AND "expiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')
+       AND EXISTS (
+         SELECT 1 FROM "Workspace" AS ws
+          WHERE ws.id = "SecureLink"."workspaceId"
+            AND ws."archivedAt" IS NULL AND ws."suspendedAt" IS NULL
+       )
        AND ("maxUses" IS NULL OR "useCount" < "maxUses")
   `;
   return { consumed: affected === 1 };

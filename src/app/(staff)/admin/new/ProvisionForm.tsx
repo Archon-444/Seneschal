@@ -21,8 +21,8 @@ export function ProvisionForm() {
       <div className="space-y-4">
         <p className="text-sm text-verde-700">
           {LICENCE_LABEL[state.licence]} workspace provisioned. Send the {who} this one-time
-          invite link — it is shown once and never stored. They choose a password when they
-          accept. The workspace is empty until they populate it.
+          invite link. It is shown once and never stored. They sign in with the invited email
+          before accepting. New accounts receive a separate setup email.
         </p>
         <code className="block break-all rounded border border-line bg-ivory-100 p-3 text-xs text-navy-900">
           {state.inviteUrl}

@@ -5,11 +5,12 @@ import Link from "next/link";
 import { inputClass } from "@/components/ui";
 import { loginAction, type LoginState } from "./actions";
 
-export function LoginForm() {
+export function LoginForm({ invite }: { invite?: string }) {
   const [state, formAction, pending] = useActionState<LoginState, FormData>(loginAction, null);
 
   return (
     <form action={formAction} className="rounded border border-ivory-300 bg-white p-6">
+      {invite && <input type="hidden" name="invite" value={invite} />}
       <label htmlFor="login-email" className="mb-1 block text-[12px] font-medium text-navy-700">
         Email address
       </label>

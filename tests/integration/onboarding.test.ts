@@ -70,8 +70,8 @@ describe("onboardTenancy", () => {
 
     // 6 cheques, evenly summing to annual rent (no mismatch flag)
     expect(tenancy!.paymentItems).toHaveLength(6);
-    const total = tenancy!.paymentItems.reduce((s, i) => s + Number(i.amount), 0);
-    expect(total).toBe(200000);
+    const total = tenancy!.paymentItems.reduce((s, i) => s + Math.round(Number(i.amount) * 100), 0);
+    expect(total).toBe(20_000_000);
     const mismatch = await prisma.riskFlag.findFirst({
       where: { code: "CHEQUE_TOTAL_MISMATCH", scopeId: result.tenancyId, status: "OPEN" },
     });
@@ -109,4 +109,35 @@ describe("onboardTenancy", () => {
       onboardTenancy(W.ctx, { newTenant: { name: "T" }, ...contract }),
     ).rejects.toThrow();
   });
+});
+
+it("rolls back parties, property, tenancy and audit when the optional schedule is invalid", async () => {
+  const snapshot = () => Promise.all([
+    prisma.contact.count({ where: { workspaceId: W.workspaceId } }),
+    prisma.property.count({ where: { workspaceId: W.workspaceId } }),
+    prisma.tenancy.count({ where: { workspaceId: W.workspaceId } }),
+    prisma.auditEvent.count({ where: { workspaceId: W.workspaceId } }),
+  ]);
+  const before = await snapshot();
+  await expect(onboardTenancy(W.ctx, {
+    ...contract,
+    annualRent: 0.01,
+    newLandlord: { name: "New owner" },
+    newTenant: { name: "New tenant" },
+    newProperty: { clientPrincipalId: clientId, community: "New community" },
+  })).rejects.toThrow("positive installment");
+  expect(await snapshot()).toEqual(before);
+});
+
+it("serializes two onboarding attempts for the same tenancy and keeps one schedule", async () => {
+  const first = await onboardTenancy(W.ctx, {
+    ...contract, chequeCount: 0,
+    newProperty: { clientPrincipalId: clientId, community: "Existing community" },
+    startDate: new Date("2023-01-01"), endDate: new Date("2024-01-01"), ejariNo: "earlier-term",
+  });
+  const input = { ...contract, propertyId: first.propertyId };
+  const results = await Promise.allSettled([onboardTenancy(W.ctx, input), onboardTenancy(W.ctx, input)]);
+  expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+  expect(await prisma.tenancy.count({ where: { workspaceId: W.workspaceId, ejariNo: contract.ejariNo } })).toBe(1);
+  expect(await prisma.paymentItem.count({ where: { workspaceId: W.workspaceId } })).toBe(contract.chequeCount);
 });

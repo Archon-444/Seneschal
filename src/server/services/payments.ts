@@ -40,11 +40,15 @@ export function evenChequeSchedule(args: {
   const n = Math.min(Math.max(0, Math.floor(args.chequeCount)), 12);
   if (n <= 0) return [];
   const termDays = daysBetween(args.startDate, args.endDate);
-  const per = Math.round(args.annualRent / n);
+  const fils = Math.round(args.annualRent * 100);
+  if (!Number.isSafeInteger(fils) || fils < n || termDays < n) {
+    throw new AuthzError("The amount and term must support one positive installment per cheque.", 422);
+  }
+  const per = Math.floor(fils / n);
   return Array.from({ length: n }, (_, i) => {
     const due = toUtcDateOnly(args.startDate);
     due.setUTCDate(due.getUTCDate() + Math.round((i * termDays) / n));
-    const amount = i === n - 1 ? args.annualRent - per * (n - 1) : per;
+    const amount = (i === n - 1 ? fils - per * (n - 1) : per) / 100;
     return { seq: i + 1, dueDate: due, amount };
   });
 }
@@ -54,20 +58,28 @@ export async function setPaymentSchedule(
   ctx: AuthzContext,
   tenancyId: string,
   items: PaymentItemInput[],
+  transaction?: Prisma.TransactionClient,
 ) {
   require_(ctx, "payments.write");
-  const tenancy = await getTenancy(ctx, tenancyId);
+  if (!transaction) await getTenancy(ctx, tenancyId);
 
   const seqs = new Set(items.map((i) => i.seq));
   if (seqs.size !== items.length) throw new AuthzError("Duplicate seq in schedule", 422);
+  if (items.some((item) => !Number.isSafeInteger(item.seq) || item.seq < 1 ||
+      !Number.isFinite(item.dueDate.getTime()) || !Number.isFinite(item.amount) || item.amount < 0.01)) {
+    throw new AuthzError("Each payment needs a positive amount, sequence and valid due date.", 422);
+  }
 
-  await prisma.$transaction(async (tx) => {
+  const write = async (tx: Prisma.TransactionClient) => {
     // keep items that already moved past SCHEDULED; replace the rest
-    const movable = await tx.paymentItem.findMany({
-      where: { tenancyId, status: "SCHEDULED" },
-    });
+    const [tenancy] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Tenancy"
+      WHERE id = ${tenancyId} AND "workspaceId" = ${ctx.workspaceId} AND "archivedAt" IS NULL
+      FOR NO KEY UPDATE
+    `;
+    if (!tenancy) throw new AuthzError("Not found", 404);
     await tx.paymentItem.deleteMany({
-      where: { id: { in: movable.map((m) => m.id) } },
+      where: { tenancyId, workspaceId: ctx.workspaceId, status: "SCHEDULED" },
     });
     for (const item of items) {
       const clash = await tx.paymentItem.findFirst({ where: { tenancyId, seq: item.seq } });
@@ -86,11 +98,11 @@ export async function setPaymentSchedule(
         },
       });
     }
-  });
-  await regenerateDeadlinesForTenancy(tenancyId);
-  await evaluateRiskForTenancy(tenancyId); // CHEQUE_TOTAL_MISMATCH check
-  void tenancy;
-  return prisma.paymentItem.findMany({ where: { tenancyId }, orderBy: { seq: "asc" } });
+    await regenerateDeadlinesForTenancy(tenancyId, tx);
+    await evaluateRiskForTenancy(tenancyId, tx); // CHEQUE_TOTAL_MISMATCH check
+    return tx.paymentItem.findMany({ where: { tenancyId }, orderBy: { seq: "asc" } });
+  };
+  return transaction ? write(transaction) : prisma.$transaction(write);
 }
 
 // T4.2 — state machine. Each transition writes its matching EvidenceEvent.
@@ -245,30 +257,42 @@ export async function detectLatePayments(workspaceId?: string): Promise<number> 
     return entry;
   }
 
+  let changed = 0;
   for (const item of due) {
-    await prisma.paymentItem.update({ where: { id: item.id }, data: { status: "LATE" } });
-    await raisePaymentLate(item.id);
-
     const where = item.tenancy.property
       ? `${item.tenancy.property.community} ${item.tenancy.property.unitNo ?? ""}`.trim()
       : "a property";
     const { ids, prefs } = await overseersFor(item.workspaceId);
-    await recordNotification({
-      workspaceId: item.workspaceId,
-      templateCode: "payment_late_v1",
-      subject: `Cheque overdue — ${where} — ${formatDubaiDate(item.dueDate)}`,
-      body:
-        `A scheduled payment is past due and not yet recorded as received.\n\n` +
-        `Property: ${where}\nCheque: ${item.chequeNo ?? `#${item.seq}`} · ${String(item.amount)} AED\n` +
-        `Was due: ${formatDubaiDate(item.dueDate)}\n\n` +
-        `Record-keeping reminder only — Seneschal holds no funds. Review before action.`,
-      recipientUserIds: ids,
-      relatedType: "TENANCY",
-      relatedId: item.tenancyId,
-      prefs,
+    const applied = await prisma.$transaction(async (tx) => {
+      const claim = await tx.paymentItem.updateMany({
+        where: {
+          id: item.id, workspaceId: item.workspaceId, status: item.status,
+          dueDate: item.dueDate, tenancy: { archivedAt: null },
+        },
+        data: { status: "LATE" },
+      });
+      if (!claim.count) return false;
+      await raisePaymentLate(item.id, tx);
+      await recordNotification({
+        workspaceId: item.workspaceId,
+        templateCode: "payment_late_v1",
+        subject: `Cheque overdue — ${where} — ${formatDubaiDate(item.dueDate)}`,
+        body:
+          `A scheduled payment is past due and not yet recorded as received.\n\n` +
+          `Property: ${where}\nCheque: ${item.chequeNo ?? `#${item.seq}`} · ${String(item.amount)} AED\n` +
+          `Was due: ${formatDubaiDate(item.dueDate)}\n\n` +
+          `Record-keeping reminder only — Seneschal holds no funds. Review before action.`,
+        recipientUserIds: ids,
+        relatedType: "TENANCY",
+        relatedId: item.tenancyId,
+        prefs,
+        db: tx,
+      });
+      return true;
     });
+    if (applied) changed++;
   }
-  return due.length;
+  return changed;
 }
 
 /**
@@ -310,7 +334,7 @@ export async function viewPaymentReceipt(ctx: AuthzContext, documentId: string) 
     scopeId: doc.scopeId,
     payload: { documentId },
   });
-  return { url: signedFileUrl(documentId), fileName: doc.fileName };
+  return { url: signedFileUrl(documentId, ctx), fileName: doc.fileName };
 }
 
 export async function listPayments(

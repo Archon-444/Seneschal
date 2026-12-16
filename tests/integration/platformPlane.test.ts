@@ -3,7 +3,6 @@ import { makeWorkspace, resetDb, prisma } from "../helpers";
 import { platformStats } from "@/server/admin/platformStats";
 import {
   authz,
-  require_,
   type AuthzContext,
   type PlatformAdminContext,
 } from "@/server/authz";
@@ -54,9 +53,7 @@ describe("platform plane is data-blind by construction", () => {
     }
   });
 
-  it("isPlatformAdmin is never a capability/scope short-circuit (§2.3)", async () => {
-    // A CLIENT_VIEWER who is ALSO flagged isPlatformAdmin must still be denied a write its
-    // role lacks — the flag tags audit rows, it never widens what the verb may do.
+  it("rejects a platform-admin context even if a legacy customer membership exists", async () => {
     const ws = await makeWorkspace("Scoped WS");
     const client = await prisma.clientPrincipal.create({
       data: { workspaceId: ws.workspaceId, displayName: "Client A" },
@@ -67,10 +64,7 @@ describe("platform plane is data-blind by construction", () => {
     await prisma.membership.create({
       data: { workspaceId: ws.workspaceId, userId: viewer.id, role: "CLIENT_VIEWER", clientPrincipalId: client.id },
     });
-    const ctx = await authz(viewer.id, ws.workspaceId);
-    expect(ctx.isStaff).toBe(true); // the audit-label flag is set…
-    expect(() => require_(ctx, "tenancies.read")).not.toThrow(); // …read is the role's, allowed
-    expect(() => require_(ctx, "tenancies.write")).toThrow(/lacks/); // …but the flag grants nothing
+    await expect(authz(viewer.id, ws.workspaceId)).rejects.toThrow(/No access/);
   });
 
   it("platformStats returns scalars only — no member email or named row leaks (§3.3, §8.3)", async () => {

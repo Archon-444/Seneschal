@@ -28,3 +28,18 @@ describe("Playwright disposable environment", () => {
     expect(() => resolveE2eEnvironment({ APP_BASE_URL: "https://preview.example" })).toThrow(/local HTTP origin/);
   });
 });
+
+describe("shared destructive test database policy", () => {
+  it("allows an explicit loopback database on a non-default port", async () => {
+    const { resolveTestDatabase } = await import("../../scripts/testDatabase");
+    expect(resolveTestDatabase({
+      TEST_DATABASE_URL: "postgresql://tests@127.0.0.1:5544/seneschal_test",
+    })).toBe("postgresql://tests@127.0.0.1:5544/seneschal_test");
+  });
+
+  it("refuses a non-test datasource for the Vitest harness", async () => {
+    const { resolveTestDatabase } = await import("../../scripts/testDatabase");
+    expect(() => resolveTestDatabase({ DATABASE_URL: "postgresql://localhost/other_db" }))
+      .toThrow("Vitest: DATABASE_URL differs from TEST_DATABASE_URL.");
+  });
+});

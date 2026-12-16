@@ -580,6 +580,16 @@ export async function rollbackImportBatch(ctx: AuthzContext, batchId: string) {
   }[] = [];
 
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id = ${ctx.workspaceId} FOR NO KEY UPDATE`;
+    const claimed = await tx.importBatch.updateMany({
+      where: { id: batchId, workspaceId: ctx.workspaceId, status: "COMMITTED" },
+      data: { status: "ROLLED_BACK", rolledBackAt: new Date() },
+    });
+    if (!claimed.count) throw new AuthzError("Only committed batches roll back", 409);
+    const ownedTenancyIds = batch!.rows.flatMap((row) =>
+      ((row.createdRecordRefs as unknown as ImportRecordRef[] | null) ?? [])
+        .filter((ref) => ref.type === "Tenancy").map((ref) => ref.id),
+    );
     // Contacts are archived in a second pass, after this batch's own properties
     // and tenancies are archived, so a batch's own rows never count as the live
     // reference that keeps its contact alive (MEDIUM-7).
@@ -589,6 +599,11 @@ export async function rollbackImportBatch(ctx: AuthzContext, batchId: string) {
       const refs = (row.createdRecordRefs as unknown as ImportRecordRef[] | null) ?? [];
       for (const ref of refs) {
         if (ref.type === "Property") {
+          const reused = await tx.tenancy.findFirst({
+            where: { propertyId: ref.id, workspaceId: ctx.workspaceId, archivedAt: null, id: { notIn: ownedTenancyIds } },
+            select: { id: true },
+          });
+          if (reused) throw new AuthzError("An imported property has later tenancies and cannot be rolled back.", 409);
           await tx.property.update({ where: { id: ref.id }, data: { archivedAt: new Date() } });
         } else if (ref.type === "Tenancy") {
           await tx.tenancy.update({
@@ -600,7 +615,11 @@ export async function rollbackImportBatch(ctx: AuthzContext, batchId: string) {
             data: { status: "CANCELLED" },
           });
         } else if (ref.type === "PaymentItem") {
-          await tx.paymentItem.update({ where: { id: ref.id }, data: { status: "CANCELLED" } });
+          const cancelled = await tx.paymentItem.updateMany({
+            where: { id: ref.id, workspaceId: ctx.workspaceId, status: { in: ["SCHEDULED", "CANCELLED"] } },
+            data: { status: "CANCELLED" },
+          });
+          if (!cancelled.count) throw new AuthzError("An imported payment has since changed; review it before rollback.", 409);
         } else if (ref.type === "DocumentScope" && ref.prior) {
           // Commit re-pointed this document at the new tenancy, and scopeType/
           // scopeId is what decides who can read it. Undo the move so the file
@@ -609,8 +628,12 @@ export async function rollbackImportBatch(ctx: AuthzContext, batchId: string) {
             where: { id: ref.id, workspaceId: ctx.workspaceId },
           });
           if (doc) {
+            const originalTenancy = refs.find((r) => r.type === "Tenancy");
+            if (!originalTenancy || doc.scopeType !== "TENANCY" || doc.scopeId !== originalTenancy.id) {
+              throw new AuthzError("An imported document was reassigned after import; review it before rollback.", 409);
+            }
             await tx.document.update({
-              where: { id: ref.id },
+              where: { id: ref.id, scopeType: "TENANCY", scopeId: originalTenancy.id },
               data: { scopeType: ref.prior.scopeType as ScopeType, scopeId: ref.prior.scopeId },
             });
             const move = {
@@ -650,10 +673,6 @@ export async function rollbackImportBatch(ctx: AuthzContext, batchId: string) {
       }
       await tx.contact.update({ where: { id: contactId }, data: { archivedAt: new Date() } });
     }
-    await tx.importBatch.update({
-      where: { id: batchId },
-      data: { status: "ROLLED_BACK", rolledBackAt: new Date() },
-    });
     await recordEvidence(
       {
         workspaceId: ctx.workspaceId,

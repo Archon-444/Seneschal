@@ -33,10 +33,9 @@ export interface ProvisionResult {
 }
 
 /**
- * Seat-zero: create the customer org, seat their first user as PRINCIPAL (the
- * WORKSPACE_ADMIN base shape, the sole in-org authority root — never a bare org-admin), and
- * issue a hashed-token invite. The user chooses a password on accept; the operator
- * sets no secret.
+ * Seat-zero: create the customer org and issue an invitation for its first
+ * WORKSPACE_ADMIN. The intended recipient authenticates independently and
+ * accepts before the seat becomes active.
  */
 export async function provisionWorkspace(
   ctx: PlatformAdminContext,
@@ -51,28 +50,26 @@ export async function provisionWorkspace(
   }
 
   const { token, tokenHash } = generateToken();
+  const customerEmail = input.customerEmail.trim().toLowerCase();
 
-  // Atomic: workspace + principal + membership + invite (+ subscription) and their audits commit
+  // Atomic: workspace + prospective principal + invite (+ subscription) and their audits commit
   // together or not at all, so a mid-provision failure can't leave a half-provisioned customer.
   const { workspaceId, inviteId } = await prisma.$transaction(async (tx) => {
     const workspace = await tx.workspace.create({ data: { name: input.name, type: input.type } });
 
     // The customer's principal — created by email with NO credential set by the operator.
     const user = await tx.user.upsert({
-      where: { email: input.customerEmail },
+      where: { email: customerEmail },
       update: {},
-      create: { email: input.customerEmail, name: input.customerName },
+      create: { email: customerEmail, name: input.customerName },
     });
 
-    // {PRINCIPAL} = WORKSPACE_ADMIN: see-all-do-all within (and only within) this workspace.
-    await tx.membership.create({
-      data: { workspaceId: workspace.id, userId: user.id, role: "WORKSPACE_ADMIN" },
-    });
+    if (user.isPlatformAdmin) throw new AuthzError("This account cannot hold a workspace seat.", 422);
 
     const invite = await tx.workspaceInvite.create({
       data: {
         workspaceId: workspace.id,
-        email: input.customerEmail,
+        email: customerEmail,
         intendedBundles: ["PRINCIPAL"],
         intendedRole: "WORKSPACE_ADMIN",
         tokenHash,
