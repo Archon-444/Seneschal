@@ -2,7 +2,10 @@ import { PrismaClient, type Role } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { contextFromMembership, type AuthzContext } from "@/server/authz";
 
-export const prisma = new PrismaClient();
+import { resolveTestDatabase } from "../scripts/testDatabase";
+
+// Pin the destructive helper to the validated datasource even if env later changes.
+export const prisma = new PrismaClient({ datasourceUrl: resolveTestDatabase(process.env) });
 
 /** Wipe all rows between tests (test DB only). */
 export async function resetDb() {

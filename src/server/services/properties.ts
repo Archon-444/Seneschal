@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { type AuthzContext, AuthzError, assertSameWorkspace, clientScope, isDelegateRole, require_, scope } from "../authz";
 import { recordAudit } from "../audit";
@@ -72,28 +73,28 @@ export interface PropertyInput {
   notes?: string;
 }
 
-export async function createProperty(ctx: AuthzContext, data: PropertyInput) {
+export async function createProperty(ctx: AuthzContext, data: PropertyInput, db: Prisma.TransactionClient = prisma) {
   require_(ctx, "properties.write");
-  const workspace = await prisma.workspace.findUnique({ where: { id: ctx.workspaceId } });
+  const workspace = await db.workspace.findUnique({ where: { id: ctx.workspaceId } });
   if (workspace?.type === "FIDUCIARY" && !data.clientPrincipalId) {
     throw new AuthzError("Fiduciary workspaces require a client on every property", 422);
   }
   if (data.clientPrincipalId) {
     if (isDelegateRole(ctx.role)) {
       // Delegate: they may only attach a new unit to a client they already serve.
-      await assertDelegateServesClient(ctx, data.clientPrincipalId);
+      await assertDelegateServesClient(ctx, data.clientPrincipalId, db);
     } else {
-      const client = await prisma.clientPrincipal.findUnique({
+      const client = await db.clientPrincipal.findUnique({
         where: { id: data.clientPrincipalId },
       });
       assertSameWorkspace(ctx, client);
     }
   }
-  const property = await prisma.property.create({
+  const property = await db.property.create({
     data: { workspaceId: ctx.workspaceId, ...data },
   });
   if (isDelegateRole(ctx.role)) {
-    await claimCreatedProperty(ctx, property.id);
+    await claimCreatedProperty(ctx, property.id, db);
   }
   await recordAudit({
     workspaceId: ctx.workspaceId,
@@ -103,7 +104,7 @@ export async function createProperty(ctx: AuthzContext, data: PropertyInput) {
     verb: "property.create",
     objectType: "Property",
     objectId: property.id,
-  });
+  }, db);
   return property;
 }
 

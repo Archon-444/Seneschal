@@ -99,6 +99,12 @@ async function loadPack(ctx: AuthzContext, packId: string) {
   return pack;
 }
 
+export async function authorizeContractPackFile(ctx: AuthzContext, packId: string, documentId: string) {
+  require_(ctx, "contracts.read");
+  const pack = await loadPack(ctx, packId);
+  if (pack.documentId !== documentId) throw new AuthzError("Not found", 404);
+}
+
 /** The signed URL for a pack's PDF. The pack is OFFER-scoped (unreadable via the
  *  generic document surface), so this gated path — landlord-owns-it / operator — is
  *  the ONLY way to read it. A tenant lacks contracts.read and is refused here. */
@@ -111,7 +117,7 @@ export async function getContractPackUrl(ctx: AuthzContext, packId: string) {
     actorUserId: ctx.userId,
     action: "VIEWED",
   });
-  return { url: signedFileUrl(pack.documentId), contractPackId: pack.id };
+  return { url: signedFileUrl(pack.documentId, ctx, pack.id), contractPackId: pack.id };
 }
 
 /**

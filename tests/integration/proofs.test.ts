@@ -129,6 +129,11 @@ describe("proof request lifecycle", () => {
     ]);
     const approved = await proofs.decideProofRequest(W.ctx, request.id, "APPROVED", "ok");
     expect(approved.status).toBe("APPROVED");
+    await expect(proofs.submitProofViaLink(v.link, [
+      { fileName: "later.jpg", mime: "image/jpeg", data: Buffer.from("z") },
+    ])).rejects.toMatchObject({ status: 409 });
+    await expect(proofs.sendProofRequest(W.ctx, request.id)).rejects.toMatchObject({ status: 409 });
+    expect((await proofs.getProofRequest(W.ctx, request.id)).status).toBe("APPROVED");
   });
 
   it("overdue sweep flags and is idempotent", async () => {
@@ -178,6 +183,21 @@ describe("secure links (T7.2)", () => {
       where: { verb: "securelink.revoke", objectId: linkId },
     });
     expect(audit).toBeTruthy();
+  });
+
+  it("pauses public links while a workspace is suspended and denies archival", async () => {
+    const { request } = await makeRequestWithLink();
+    const { linkId, url } = await secureLinks.createSecureLink(W.ctx, {
+      purpose: "PROOF_UPLOAD", scopeType: "PROOF_REQUEST", scopeId: request.id,
+    });
+    const token = url.split("/link/")[1];
+    await prisma.workspace.update({ where: { id: W.workspaceId }, data: { suspendedAt: new Date() } });
+    expect(await secureLinks.validateLinkToken(token)).toEqual({ ok: false, reason: "not_found" });
+    expect(await secureLinks.consumeLinkUse(linkId)).toEqual({ consumed: false });
+    await prisma.workspace.update({ where: { id: W.workspaceId }, data: { suspendedAt: null } });
+    expect((await secureLinks.validateLinkToken(token)).ok).toBe(true);
+    await prisma.workspace.update({ where: { id: W.workspaceId }, data: { archivedAt: new Date() } });
+    expect(await secureLinks.consumeLinkUse(linkId)).toEqual({ consumed: false });
   });
 
   it("maxUses exhausts", async () => {

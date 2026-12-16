@@ -33,41 +33,9 @@ describe("dispatchPending — atomic claim", () => {
         "risk.evaluate": async (p) => { seenB.push(p.i as number); },
       };
 
-      // Worker B runs against its own client; rebind dispatchPending to it.
-      const dispatchOnB = async () => {
-        // Mirror the logic in dispatchPending but on workerB's client.
-        await workerB.$executeRaw`
-          UPDATE "Outbox" SET status = 'pending', "lockedUntil" = NULL
-           WHERE status = 'processing' AND "lockedUntil" < now()
-        `;
-        const entries = await workerB.$transaction(async (tx) => {
-          const rows = await tx.$queryRaw<{ id: string }[]>`
-            SELECT id FROM "Outbox"
-             WHERE status = 'pending' AND "availableAt" <= now()
-             ORDER BY "availableAt" ASC LIMIT 20 FOR UPDATE SKIP LOCKED
-          `;
-          if (!rows.length) return [];
-          const ids = rows.map((r) => r.id);
-          await tx.$executeRaw`
-            UPDATE "Outbox" SET status = 'processing',
-                              "lockedUntil" = ${new Date(Date.now() + 60_000)}
-             WHERE id = ANY(${ids}::text[])
-          `;
-          return tx.outbox.findMany({ where: { id: { in: ids } } });
-        });
-        for (const e of entries) {
-          await handlersB["risk.evaluate"]!(e.payload as Record<string, unknown>, { idempotencyKey: null });
-          await workerB.outbox.update({
-            where: { id: e.id },
-            data: { status: "dispatched", attempts: { increment: 1 }, lockedUntil: null },
-          });
-        }
-        return entries.length;
-      };
-
       const [countA, countB] = await Promise.all([
         dispatchPending(handlersA),
-        dispatchOnB(),
+        dispatchPending(handlersB, 20, workerB),
       ]);
 
       expect(countA + countB).toBe(N);

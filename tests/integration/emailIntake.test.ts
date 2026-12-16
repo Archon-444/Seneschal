@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
 import * as proofs from "@/server/services/proofs";
 import * as contacts from "@/server/services/contacts";
@@ -13,6 +13,9 @@ let token: string;
 
 beforeEach(async () => {
   await resetDb();
+  vi.stubEnv("EMAIL_INTAKE_ENABLED", "true");
+  vi.stubEnv("EMAIL_INTAKE_DOMAIN", "intake.seneschal.example");
+  vi.stubEnv("EMAIL_INTAKE_SECRET", "test-only-relay-credential-longer-than-32");
   W = await makeWorkspace("Email intake WS");
   const contact = await contacts.createContact(W.ctx, {
     kind: "AGENT",
@@ -29,6 +32,8 @@ beforeEach(async () => {
   const { url } = await proofs.sendProofRequest(W.ctx, request.id);
   token = url.split("/link/")[1];
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("email intake (T7.4)", () => {
   it("attachment to proof+<token>@ lands on the request via the shared pipeline", async () => {
@@ -54,7 +59,8 @@ describe("email intake (T7.4)", () => {
     const evidence = await prisma.evidenceEvent.findFirst({
       where: { type: "PROOF_UPLOADED", scopeId: proofId },
     });
-    expect(evidence).toBeTruthy();
+    expect(evidence?.payload).toMatchObject({ source: "EMAIL_INTAKE" });
+    expect(await prisma.consentRecord.count({ where: { secureLinkId: log!.secureLinkId } })).toBe(0);
     expect((await prisma.proofRequest.findUnique({ where: { id: proofId } }))!.status).toBe("SUBMITTED");
 
     // inbound message logged

@@ -15,6 +15,11 @@ import {
 export const SESSION_COOKIE = "seneschal_session";
 export const WORKSPACE_COOKIE = "seneschal_workspace";
 
+// Accept only the server-generated token format, never an external or arbitrary URL.
+export function invitePath(value: unknown): string | null {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value) ? `/invite/${value}` : null;
+}
+
 const SESSION_COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
 
 export async function establishSessionCookie(sessionToken: string): Promise<void> {

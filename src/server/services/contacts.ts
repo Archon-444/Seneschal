@@ -134,9 +134,9 @@ export interface ContactInput {
   notes?: string;
 }
 
-export async function createContact(ctx: AuthzContext, data: ContactInput) {
+export async function createContact(ctx: AuthzContext, data: ContactInput, db: Prisma.TransactionClient = prisma) {
   require_(ctx, "contacts.write");
-  const contact = await prisma.contact.create({
+  const contact = await db.contact.create({
     data: { workspaceId: ctx.workspaceId, ...data },
   });
   await recordAudit({
@@ -147,7 +147,7 @@ export async function createContact(ctx: AuthzContext, data: ContactInput) {
     verb: "contact.create",
     objectType: "Contact",
     objectId: contact.id,
-  });
+  }, db);
   return contact;
 }
 

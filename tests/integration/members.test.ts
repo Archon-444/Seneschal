@@ -1,10 +1,12 @@
+import { signInInviteRecipient } from "./inviteHelpers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { addMember, makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
 import { authz, hasCapability } from "@/server/authz";
 import { hashToken } from "@/server/crypto";
-import { loginWithPassword } from "@/server/auth";
+import { loginWithPassword, resetPassword } from "@/server/auth";
 import {
   acceptInvite,
+  requestInviteEnrollment,
   grantBundle,
   inviteMember,
   inviteOrgAdmin,
@@ -55,7 +57,7 @@ describe("people-power, decorrelated", () => {
 
   it("invite → accept seats an ORG_ADMIN whose context resolves with people-power, no data", async () => {
     const { token } = await inviteOrgAdmin(admin.ctx, "office@x.example");
-    const { userId } = await acceptInvite(token, { name: "Office Manager", password: ACCEPT_PASSWORD });
+    const { userId } = await acceptInvite(token, await signInInviteRecipient("office@x.example", "Office Manager"));
 
     const ctx = await authz(userId, W.workspaceId);
     expect(ctx.role).toBe("ORG_ADMIN");
@@ -81,7 +83,7 @@ describe("people-power, decorrelated", () => {
     const email = (await prisma.user.findUniqueOrThrow({ where: { id: existing.userId } })).email;
 
     const inv = await inviteOrgAdmin(admin.ctx, email);
-    await acceptInvite(inv.token, { password: ACCEPT_PASSWORD });
+    await acceptInvite(inv.token, await signInInviteRecipient(email));
 
     // No second (masking) membership was minted…
     const roles = (
@@ -99,7 +101,7 @@ describe("people-power, decorrelated", () => {
 
   it("accepting an org-admin invite for a NEW email creates a fresh ORG_ADMIN membership", async () => {
     const inv = await inviteOrgAdmin(admin.ctx, "brand-new@x.example");
-    const { userId } = await acceptInvite(inv.token, { password: ACCEPT_PASSWORD });
+    const { userId } = await acceptInvite(inv.token, await signInInviteRecipient("brand-new@x.example"));
     const ctx = await authz(userId, W.workspaceId);
     expect(ctx.role).toBe("ORG_ADMIN");
     expect(ctx.grantedBundles).toEqual([]);
@@ -125,19 +127,51 @@ describe("separation of duties", () => {
 });
 
 describe("invite token discipline", () => {
-  it("accept requires a password and stores only the hash", async () => {
-    const { token } = await inviteOrgAdmin(admin.ctx, "pwd@x.example");
-    await expect(acceptInvite(token, { name: "Hashed" })).rejects.toThrow(/Set a password/);
-    await expect(acceptInvite(token, { name: "Hashed", password: "short" })).rejects.toThrow(/at least 10/i);
+  it("authenticates first-time recipients through a distinct mailbox secret, then grants membership", async () => {
+    const email = "pwd@x.example";
+    const { token } = await inviteOrgAdmin(admin.ctx, email);
+    await expect(acceptInvite(token, undefined)).rejects.toThrow(/Sign in/);
+    await requestInviteEnrollment(token);
+    const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+    expect(user.passwordHash).toBeNull();
+    expect(await prisma.membership.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.session.count({ where: { userId: user.id } })).toBe(0);
+    const mail = await prisma.outbox.findFirstOrThrow({ where: { topic: "notification.send" } });
+    const { body, toAddress } = mail.payload as { body: string; toAddress: string };
+    const recovery = body.match(/\/login\/reset\/([A-Za-z0-9_-]+)/)?.[1];
+    expect(toAddress).toBe(email);
+    expect(body).toContain(`?invite=${token}`);
+    expect(recovery).toBeTruthy();
+    expect(recovery).not.toBe(token);
+    const signedIn = await resetPassword(recovery!, ACCEPT_PASSWORD);
+    if (!("sessionToken" in signedIn)) throw new Error("Email verification failed");
+    await expect(acceptInvite(token, signedIn.sessionToken)).resolves.toMatchObject({ userId: user.id });
+    expect(await prisma.session.count({ where: { userId: user.id } })).toBe(1);
+    expect(await loginWithPassword(email, ACCEPT_PASSWORD)).toHaveProperty("sessionToken");
+  });
 
-    const { userId } = await acceptInvite(token, { name: "Hashed", password: ACCEPT_PASSWORD });
-    const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    expect(user.passwordHash).toBeTruthy();
-    expect(user.passwordHash).not.toContain(ACCEPT_PASSWORD);
-    expect(user.passwordSetAt).not.toBeNull();
+  it("leaves an existing recipient's credentials, profile and session intact through acceptance", async () => {
+    const email = "recipient@x.example";
+    const recipientSession = await signInInviteRecipient(email, "Existing recipient");
+    const { token } = await inviteOrgAdmin(admin.ctx, email);
+    const before = await prisma.user.findUniqueOrThrow({ where: { email } });
+    await requestInviteEnrollment(token);
+    expect(await prisma.passwordReset.count({ where: { userId: before.id } })).toBe(0);
+    await expect(acceptInvite(token, undefined)).rejects.toThrow(/Sign in/);
+    await expect(acceptInvite(token, recipientSession)).resolves.toMatchObject({ userId: before.id });
+    expect(await prisma.user.findUnique({ where: { email } })).toMatchObject({
+      name: before.name, passwordHash: before.passwordHash, passwordSetAt: before.passwordSetAt,
+    });
+    expect(await prisma.session.count({ where: { userId: before.id } })).toBe(1);
+  });
 
-    const signedIn = await loginWithPassword("pwd@x.example", ACCEPT_PASSWORD);
-    expect("sessionToken" in signedIn).toBe(true);
+  it("makes an invitation claim and its audit event single-use", async () => {
+    const email = "concurrent@x.example";
+    const session = await signInInviteRecipient(email);
+    const { token, inviteId } = await inviteOrgAdmin(admin.ctx, email);
+    const results = await Promise.allSettled([acceptInvite(token, session), acceptInvite(token, session)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(await prisma.auditEvent.count({ where: { verb: "invite.accept", objectId: inviteId } })).toBe(1);
   });
 
   it("stores only the hash; the raw token verifies against it", async () => {
@@ -151,28 +185,28 @@ describe("invite token discipline", () => {
     // expired
     const exp = await inviteOrgAdmin(admin.ctx, "exp@x.example");
     await prisma.workspaceInvite.update({ where: { id: exp.inviteId }, data: { expiresAt: new Date(Date.now() - 1000) } });
-    await expect(acceptInvite(exp.token)).rejects.toThrow(/expired/);
+    await expect(acceptInvite(exp.token, await signInInviteRecipient("exp@x.example"))).rejects.toThrow(/no longer available/);
 
     // revoked
     const rev = await inviteOrgAdmin(admin.ctx, "rev@x.example");
     await revokeInvite(admin.ctx, rev.inviteId);
-    await expect(acceptInvite(rev.token)).rejects.toThrow(/revoked/);
+    await expect(acceptInvite(rev.token, await signInInviteRecipient("rev@x.example"))).rejects.toThrow(/no longer available/);
 
     // already used
     const used = await inviteOrgAdmin(admin.ctx, "used@x.example");
-    await acceptInvite(used.token, { password: ACCEPT_PASSWORD });
-    await expect(acceptInvite(used.token)).rejects.toThrow(/already used/);
+    await acceptInvite(used.token, await signInInviteRecipient("used@x.example"));
+    await expect(acceptInvite(used.token, await signInInviteRecipient("used@x.example"))).rejects.toThrow(/no longer available/);
 
     // email mismatch
     const mm = await inviteOrgAdmin(admin.ctx, "right@x.example");
-    await expect(acceptInvite(mm.token, { confirmEmail: "wrong@x.example" })).rejects.toThrow(/does not match/);
+    await expect(acceptInvite(mm.token, await signInInviteRecipient("wrong@x.example"))).rejects.toThrow(/Sign in/);
   });
 });
 
 describe("governance audit", () => {
   it("invite/accept/grant/revoke/remove each write an AuditEvent", async () => {
     const { token, inviteId } = await inviteOrgAdmin(admin.ctx, "audit@x.example");
-    await acceptInvite(token, { password: ACCEPT_PASSWORD });
+    await acceptInvite(token, await signInInviteRecipient("audit@x.example"));
     void inviteId;
 
     const member = await addMember(W.workspaceId, "MANAGER");
@@ -212,7 +246,7 @@ describe("invite by seat", () => {
     expect(invite.intendedRole).toBe("MANAGER");
     expect(invite.intendedBundles).toEqual([]);
 
-    const { userId } = await acceptInvite(token, { name: "Staffer", password: ACCEPT_PASSWORD });
+    const { userId } = await acceptInvite(token, await signInInviteRecipient("staff@x.example", "Staffer"));
     const ctx = await authz(userId, W.workspaceId);
     expect(ctx.role).toBe("MANAGER");
     expect(hasCapability(ctx, "tenancies.read")).toBe(true);
@@ -224,7 +258,7 @@ describe("invite by seat", () => {
 
   it("seats an agent with an empty book that can build a login context", async () => {
     const { token } = await inviteMember(admin.ctx, { email: "agent-seat@x.example", role: "MANAGING_AGENT" });
-    const { userId } = await acceptInvite(token, { name: "Agent", password: ACCEPT_PASSWORD });
+    const { userId } = await acceptInvite(token, await signInInviteRecipient("agent-seat@x.example", "Agent"));
     const membership = await prisma.membership.findFirstOrThrow({
       where: { workspaceId: W.workspaceId, userId, revokedAt: null },
     });
@@ -280,7 +314,7 @@ describe("owner invite (agency only)", () => {
     expect(preview?.ownerContactName).toBe("Karim Mansour");
     expect(preview?.intendedRole).toBe("LANDLORD");
 
-    const { userId } = await acceptInvite(token, { name: "Karim Mansour", password: ACCEPT_PASSWORD });
+    const { userId } = await acceptInvite(token, await signInInviteRecipient((await peekInvite(token))!.email));
     const membership = await prisma.membership.findFirstOrThrow({
       where: { workspaceId: W.workspaceId, userId, revokedAt: null },
     });
@@ -350,7 +384,7 @@ describe("owner invite (agency only)", () => {
       role: "LANDLORD",
       subjectContactId: contact.id,
     });
-    const { userId } = await acceptInvite(token, { name: "Karim Mansour", password: ACCEPT_PASSWORD });
+    const { userId } = await acceptInvite(token, await signInInviteRecipient((await peekInvite(token))!.email));
     const first = await prisma.membership.findFirstOrThrow({
       where: { workspaceId: W.workspaceId, userId, role: "LANDLORD" },
     });
@@ -361,7 +395,7 @@ describe("owner invite (agency only)", () => {
       role: "LANDLORD",
       subjectContactId: contact.id,
     });
-    const accepted = await acceptInvite(again.token, { password: ACCEPT_PASSWORD });
+    const accepted = await acceptInvite(again.token, await signInInviteRecipient((await peekInvite(again.token))!.email));
     expect(accepted.userId).toBe(userId);
 
     const rows = await prisma.membership.findMany({
@@ -382,14 +416,14 @@ describe("owner invite (agency only)", () => {
 describe("reinvite after remove", () => {
   it("reactivates a removed staff membership instead of inserting a second row", async () => {
     const { token } = await inviteMember(admin.ctx, { email: "staff.rejoin@x.example", role: "MANAGER" });
-    const { userId } = await acceptInvite(token, { name: "Staff", password: ACCEPT_PASSWORD });
+    const { userId } = await acceptInvite(token, await signInInviteRecipient((await peekInvite(token))!.email));
     const first = await prisma.membership.findFirstOrThrow({
       where: { workspaceId: W.workspaceId, userId, role: "MANAGER" },
     });
     await removeMember(admin.ctx, first.id);
 
     const again = await inviteMember(admin.ctx, { email: "staff.rejoin@x.example", role: "MANAGER" });
-    await acceptInvite(again.token, { password: ACCEPT_PASSWORD });
+    await acceptInvite(again.token, await signInInviteRecipient((await peekInvite(again.token))!.email));
 
     const rows = await prisma.membership.findMany({
       where: { workspaceId: W.workspaceId, userId, role: "MANAGER" },

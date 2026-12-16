@@ -2,6 +2,7 @@ import { prisma } from "../db";
 import { type AuthzContext, AuthzError, require_, scope } from "../authz";
 import { allScopeIds, resolveClientScopeIds } from "./clientScope";
 import { recordEvidence } from "../evidence";
+import { csvTextCell } from "../reportCsv";
 import { formatDubaiDate, todayInDubai } from "../calculators/dates";
 
 // Monthly client report (T10.1): properties, tenancies, upcoming deadlines,
@@ -142,23 +143,20 @@ export async function generateClientReport(ctx: AuthzContext, clientPrincipalId:
 /** CSV export of underlying tables (D14). Writes REPORT_EXPORTED evidence. */
 export async function exportClientCsv(ctx: AuthzContext, clientPrincipalId: string) {
   const data = await buildClientReport(ctx, clientPrincipalId);
-  const esc = (v: unknown) => {
-    const s = String(v ?? "");
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
   const lines: string[] = [];
   lines.push("section,property,detail,date,amount,status");
   for (const d of data.deadlines) {
-    lines.push(["deadline", d.property, d.kind, d.dueAt.toISOString().slice(0, 10), "", ""].map(esc).join(","));
+    lines.push(["deadline", d.property, d.kind, d.dueAt.toISOString().slice(0, 10), "", ""].map(csvTextCell).join(","));
   }
   for (const p of data.payments) {
-    lines.push(["payment", p.property, `cheque ${p.chequeNo ?? p.seq}`, p.dueDate.toISOString().slice(0, 10), p.amount, p.status].map(esc).join(","));
+    const amount = /^-?\d+(?:\.\d+)?$/.test(p.amount) ? p.amount : csvTextCell(p.amount);
+    lines.push([...["payment", p.property, `cheque ${p.chequeNo ?? p.seq}`, p.dueDate.toISOString().slice(0, 10)].map(csvTextCell), amount, csvTextCell(p.status)].join(","));
   }
   for (const r of data.proofRequests) {
-    lines.push(["proof_request", "", r.title, r.dueAt?.toISOString().slice(0, 10) ?? "", "", r.status].map(esc).join(","));
+    lines.push(["proof_request", "", r.title, r.dueAt?.toISOString().slice(0, 10) ?? "", "", r.status].map(csvTextCell).join(","));
   }
   for (const f of data.riskFlags) {
-    lines.push(["risk_flag", "", f.code, f.raisedAt.toISOString().slice(0, 10), "", f.severity].map(esc).join(","));
+    lines.push(["risk_flag", "", f.code, f.raisedAt.toISOString().slice(0, 10), "", f.severity].map(csvTextCell).join(","));
   }
   await recordEvidence({
     workspaceId: ctx.workspaceId,

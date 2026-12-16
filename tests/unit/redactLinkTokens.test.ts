@@ -31,6 +31,16 @@ describe("redactLinkTokens", () => {
     expect(out).not.toContain(token);
   });
 
+  it("redacts invite paths and both credentials in an enrollment message", () => {
+    const out = redactLinkTokens(
+      "Reset https://app.example/login/reset/reset-secret?invite=invite-secret or reopen /invite/invite-secret.",
+    );
+    expect(out).not.toContain("reset-secret");
+    expect(out).not.toContain("invite-secret");
+    expect(out).toContain("/login/reset/[redacted]?invite=[redacted]");
+    expect(out).toContain("/invite/[redacted]");
+  });
+
   it("leaves ordinary prose intact", () => {
     const out = redactLinkTokens("Your password reset link expires in 1 hour.");
     expect(out).toBe("Your password reset link expires in 1 hour.");

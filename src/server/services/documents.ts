@@ -1,4 +1,4 @@
-import type { DocAccessAction, DocumentKind, ScopeType } from "@prisma/client";
+import type { DocAccessAction, DocumentKind, Prisma, ScopeType } from "@prisma/client";
 import { prisma } from "../db";
 import { type AuthzContext, isDelegateRole, require_, scope } from "../authz";
 import { resolveClientScopeIds, scopeMatchClauses } from "./clientScope";
@@ -75,13 +75,13 @@ export async function ingestDocument(args: {
   data: Buffer;
   uploadedById?: string;
   secureLinkId?: string;
-}) {
+}, db: Prisma.TransactionClient = prisma) {
   // scope-audit: shared internal ingest path (no ctx). Callers gate the scope —
   // uploadDocument (delegate propertyIdOfScope), uploadTenancyDocument (getTenancy),
   // and the public secure-link/email-intake paths (scoped by the link).
   const sha256 = sha256Hex(args.data);
   const storageKey = await storage().put(newStorageKey(args.workspaceId, args.fileName), args.data);
-  return prisma.document.create({
+  return db.document.create({
     data: {
       workspaceId: args.workspaceId,
       scopeType: args.scopeType,
@@ -106,8 +106,8 @@ export async function logDocumentAccess(args: {
   secureLinkId?: string;
   ip?: string;
   device?: string;
-}) {
-  return prisma.documentAccessLog.create({
+}, db: Prisma.TransactionClient = prisma) {
+  return db.documentAccessLog.create({
     data: {
       workspaceId: args.workspaceId,
       documentId: args.documentId,
@@ -174,7 +174,7 @@ export async function getDocumentUrl(ctx: AuthzContext, id: string) {
     actorUserId: ctx.userId,
     action: "VIEWED",
   });
-  return { url: signedFileUrl(id), fileName: doc!.fileName, mime: doc!.mime };
+  return { url: signedFileUrl(id, ctx), fileName: doc!.fileName, mime: doc!.mime };
 }
 
 /** Fetch bytes for a signed-URL download; verifies stored hash (T5.1 AC). */

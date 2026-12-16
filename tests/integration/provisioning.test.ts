@@ -1,3 +1,5 @@
+import { signInInviteRecipient } from "./inviteHelpers";
+import { acceptInvite } from "@/server/services/members";
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma, resetDb } from "../helpers";
 import { authz, type PlatformAdminContext } from "@/server/authz";
@@ -24,7 +26,7 @@ beforeEach(async () => {
 });
 
 describe("seat-zero provisioning", () => {
-  it("creates Workspace + {PRINCIPAL} membership + hashed invite, sets no credential, leaves it empty (§8.9)", async () => {
+  it("creates Workspace + pending {PRINCIPAL} invite, sets no credential, leaves it empty (§8.9)", async () => {
     const result = await provisionWorkspace(ctx, {
       name: "Acme Fiduciary",
       type: "FIDUCIARY",
@@ -36,10 +38,10 @@ describe("seat-zero provisioning", () => {
     const ws = await prisma.workspace.findUnique({ where: { id: result.workspaceId } });
     expect(ws?.name).toBe("Acme Fiduciary");
 
-    // The customer's first user is seated as PRINCIPAL (WORKSPACE_ADMIN base shape).
+    // A prospective principal has no customer authorization before accepting.
     const user = await prisma.user.findUnique({ where: { email: "principal@acme.example" } });
     const membership = await prisma.membership.findFirst({ where: { workspaceId: result.workspaceId, userId: user!.id } });
-    expect(membership?.role).toBe("WORKSPACE_ADMIN");
+    expect(membership).toBeNull();
 
     // The operator set NO credential — the invited user has no session yet.
     expect(await prisma.session.count({ where: { userId: user!.id } })).toBe(0);
@@ -143,9 +145,10 @@ describe("workspace lifecycle", () => {
   });
 
   it("a suspended or archived workspace denies its members a context (enforcement, not cosmetic)", async () => {
-    const { workspaceId } = await provisionWorkspace(ctx, {
+    const { workspaceId, inviteToken } = await provisionWorkspace(ctx, {
       name: "Enforce", type: "FIDUCIARY", customerEmail: "p@enforce.example", customerName: "P",
     });
+    await acceptInvite(inviteToken, await signInInviteRecipient("p@enforce.example"));
     const principal = await prisma.user.findUniqueOrThrow({ where: { email: "p@enforce.example" } });
 
     // Active → the principal's context resolves.
@@ -184,9 +187,10 @@ describe("workspace lifecycle", () => {
     // Archive is recoverable, not a delete. The two enforcement edges that archive flips —
     // the interactive door (authz throws) and the background sweep (excluded) — must both flip back.
     const { sweepableWorkspaces } = await import("@/server/outbox/runner");
-    const { workspaceId } = await provisionWorkspace(ctx, {
+    const { workspaceId, inviteToken } = await provisionWorkspace(ctx, {
       name: "Revive", type: "FIDUCIARY", customerEmail: "p@revive.example", customerName: "P",
     });
+    await acceptInvite(inviteToken, await signInInviteRecipient("p@revive.example"));
     const principal = await prisma.user.findUniqueOrThrow({ where: { email: "p@revive.example" } });
 
     await archiveWorkspace(ctx, workspaceId);

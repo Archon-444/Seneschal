@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import {
   assertPasswordPolicy,
@@ -54,9 +55,10 @@ export async function createSession(
   userId: string,
   isPlatformAdmin: boolean,
   meta?: { ip?: string; device?: string },
+  db: Prisma.TransactionClient = prisma,
 ): Promise<string> {
   const { token, tokenHash } = generateToken();
-  await prisma.session.create({
+  await db.session.create({
     data: {
       userId,
       tokenHash,
@@ -71,22 +73,14 @@ export async function createSession(
     verb: "session.create",
     objectType: "Session",
     ip: meta?.ip ?? null,
-  });
+  }, db);
   return token;
 }
 
-export async function setUserPassword(userId: string, plain: string): Promise<void> {
-  assertPasswordPolicy(plain);
-  const passwordHash = await hashPassword(plain);
-  await prisma.user.update({
-    where: { id: userId },
-    data: {
-      passwordHash,
-      passwordSetAt: new Date(),
-      failedLoginCount: 0,
-      loginLockedUntil: null,
-    },
-  });
+// Serialize credential/session mutations for one account, not the whole database.
+async function lockUser(db: Prisma.TransactionClient, userId: string) {
+  await db.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+  return db.user.findUnique({ where: { id: userId } });
 }
 
 /**
@@ -101,28 +95,34 @@ export async function loginWithPassword(
 ): Promise<{ sessionToken: string } | { error: string }> {
   const normalized = email.trim().toLowerCase();
   const user = await prisma.user.findUnique({ where: { email: normalized } });
-  const locked = user?.loginLockedUntil != null && user.loginLockedUntil.getTime() > Date.now();
   const matches = await spendOnPassword(password, user?.passwordHash ?? null);
-  if (!user || locked || !matches) {
-    if (user && !locked) {
-      const nextCount = user.failedLoginCount + 1;
-      await prisma.user.update({
-        where: { id: user.id },
+  if (!user) return { error: LOGIN_FAILED_MESSAGE };
+
+  return prisma.$transaction(async (tx) => {
+    const current = await lockUser(tx, user.id);
+    // A recovery completed while this request was checking the old password.
+    if (!current || current.passwordHash !== user.passwordHash) return { error: LOGIN_FAILED_MESSAGE };
+    const now = Date.now();
+    if (current.loginLockedUntil && current.loginLockedUntil.getTime() > now) {
+      return { error: LOGIN_FAILED_MESSAGE };
+    }
+    if (!matches) {
+      const nextCount = (current.loginLockedUntil ? 0 : current.failedLoginCount) + 1;
+      await tx.user.update({
+        where: { id: current.id },
         data: {
           failedLoginCount: nextCount,
-          loginLockedUntil: nextCount >= MAX_LOGIN_FAILURES ? new Date(Date.now() + LOGIN_LOCK_MS) : user.loginLockedUntil,
+          loginLockedUntil: nextCount >= MAX_LOGIN_FAILURES ? new Date(now + LOGIN_LOCK_MS) : null,
         },
       });
+      return { error: LOGIN_FAILED_MESSAGE };
     }
-    return { error: LOGIN_FAILED_MESSAGE };
-  }
-
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { failedLoginCount: 0, loginLockedUntil: null },
+    await tx.user.update({
+      where: { id: current.id },
+      data: { failedLoginCount: 0, loginLockedUntil: null },
+    });
+    return { sessionToken: await createSession(current.id, current.isPlatformAdmin, meta, tx) };
   });
-  const sessionToken = await createSession(user.id, user.isPlatformAdmin, meta);
-  return { sessionToken };
 }
 
 /**
@@ -130,44 +130,58 @@ export async function loginWithPassword(
  * a reset token is minted (prior live tokens expired) and mailed. The raw
  * token is never stored. Cooldown is silent so a victim inbox cannot be flooded.
  */
-export async function requestPasswordReset(email: string, requestOrigin?: string | null): Promise<void> {
+export async function requestPasswordReset(
+  email: string,
+  requestOrigin?: string | null,
+  enrollment?: { inviteToken: string },
+): Promise<void> {
   const normalized = email.trim().toLowerCase();
   const user = await prisma.user.findUnique({ where: { email: normalized } });
   if (!user) return;
 
-  const recent = await prisma.passwordReset.findFirst({
-    where: { userId: user.id, createdAt: { gt: new Date(Date.now() - RESET_COOLDOWN_MS) } },
-    orderBy: { createdAt: "desc" },
-  });
-  if (recent) return;
+  await prisma.$transaction(async (tx) => {
+    const current = await lockUser(tx, user.id);
+    if (!current || (enrollment && (current.passwordHash || current.isPlatformAdmin))) return;
 
-  await prisma.passwordReset.updateMany({
-    where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } },
-    data: { expiresAt: new Date() },
-  });
+    const recent = await tx.passwordReset.findFirst({
+      where: { userId: user.id, createdAt: { gt: new Date(Date.now() - RESET_COOLDOWN_MS) } },
+      orderBy: { createdAt: "desc" },
+    });
+    if (recent) return;
 
-  const { token, tokenHash } = generateToken();
-  await prisma.passwordReset.create({
-    data: {
-      userId: user.id,
-      tokenHash,
-      expiresAt: new Date(Date.now() + RESET_TTL_MS),
-    },
-  });
+    await tx.passwordReset.updateMany({
+      where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } },
+      data: { expiresAt: new Date() },
+    });
 
-  const membership = await prisma.membership.findFirst({
-    where: { userId: user.id, revokedAt: null },
-  });
-  const base = passwordResetBase(requestOrigin);
-  const url = `${base}/login/reset/${token}`;
-  await notify({
-    workspaceId: membership?.workspaceId ?? "system",
-    channel: "EMAIL",
-    templateCode: "auth_reset_v1",
-    subject: "Reset your Seneschal password",
-    body: `Reset your password using this one-time link (expires in 1 hour):\n${url}`,
-    toUserId: user.id,
-    toAddress: normalized,
+    const { token, tokenHash } = generateToken();
+    await tx.passwordReset.create({
+      data: {
+        userId: user.id,
+        tokenHash,
+        expiresAt: new Date(Date.now() + RESET_TTL_MS),
+      },
+    });
+
+    const membership = await tx.membership.findFirst({
+      where: { userId: user.id, revokedAt: null },
+    });
+    const base = passwordResetBase(requestOrigin);
+    const continuation = enrollment && /^[A-Za-z0-9_-]{43}$/.test(enrollment.inviteToken)
+      ? `?invite=${enrollment.inviteToken}`
+      : "";
+    const url = `${base}/login/reset/${token}${continuation}`;
+    await notify({
+      workspaceId: membership?.workspaceId ?? "system",
+      channel: "EMAIL",
+      templateCode: "auth_reset_v1",
+      subject: enrollment ? "Set up your Seneschal account" : "Reset your Seneschal password",
+      body: enrollment
+        ? `Verify your email and choose your password using this one-time link (expires in 1 hour):\n${url}`
+        : `Reset your password using this one-time link (expires in 1 hour):\n${url}`,
+      toUserId: user.id,
+      toAddress: normalized,
+    }, tx);
   });
 }
 
@@ -188,37 +202,47 @@ export async function resetPassword(
     return { error: "This reset link is no longer valid." };
   }
 
-  const user = await prisma.user.findUnique({ where: { id: row.userId } });
-  if (!user) return { error: "This reset link is no longer valid." };
-
   const passwordHash = await hashPassword(plain);
-  await prisma.$transaction([
-    prisma.passwordReset.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
-    prisma.passwordReset.updateMany({
+  return prisma.$transaction(async (tx) => {
+    const user = await lockUser(tx, row.userId);
+    const now = new Date();
+    if (!user) return { error: "This reset link is no longer valid." };
+    const claimed = await tx.passwordReset.updateMany({
+      where: { id: row.id, usedAt: null, expiresAt: { gt: now } },
+      data: { usedAt: now },
+    });
+    if (claimed.count !== 1) return { error: "This reset link is no longer valid." };
+    await tx.passwordReset.updateMany({
       where: { userId: user.id, usedAt: null, id: { not: row.id } },
-      data: { expiresAt: new Date() },
-    }),
-    prisma.user.update({
+      data: { expiresAt: now },
+    });
+    await tx.user.update({
       where: { id: user.id },
-      data: {
-        passwordHash,
-        passwordSetAt: new Date(),
-        failedLoginCount: 0,
-        loginLockedUntil: null,
-      },
-    }),
-  ]);
-  const sessionToken = await createSession(user.id, user.isPlatformAdmin, meta);
-  return { sessionToken };
+      data: { passwordHash, passwordSetAt: now, failedLoginCount: 0, loginLockedUntil: null },
+    });
+    await tx.session.updateMany({
+      where: { userId: user.id, revokedAt: null },
+      data: { revokedAt: now },
+    });
+    await recordAudit({
+      actorType: user.isPlatformAdmin ? "STAFF" : "USER",
+      actorId: user.id,
+      verb: "password.reset",
+      objectType: "User",
+      objectId: user.id,
+      ip: meta?.ip ?? null,
+    }, tx);
+    return { sessionToken: await createSession(user.id, user.isPlatformAdmin, meta, tx) };
+  });
 }
 
-export async function sessionUser(sessionToken: string | undefined) {
+export async function sessionUser(sessionToken: string | undefined, db: Prisma.TransactionClient = prisma) {
   if (!sessionToken) return null;
-  const session = await prisma.session.findUnique({
+  const session = await db.session.findUnique({
     where: { tokenHash: hashToken(sessionToken) },
   });
   if (!session || session.revokedAt || session.expiresAt < new Date()) return null;
-  return prisma.user.findUnique({ where: { id: session.userId } });
+  return db.user.findUnique({ where: { id: session.userId } });
 }
 
 export async function revokeSession(sessionToken: string): Promise<void> {

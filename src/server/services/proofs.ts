@@ -240,6 +240,9 @@ export async function createProofRequest(
 export async function sendProofRequest(ctx: AuthzContext, proofRequestId: string) {
   require_(ctx, "proofs.write");
   const request = await getProofRequest(ctx, proofRequestId);
+  if (!["OPEN", "SENT", "WAITING_PROOF", "OVERDUE"].includes(request.status)) {
+    throw new AuthzError("This proof request no longer accepts submissions", 409);
+  }
   const contact = await prisma.contact.findUnique({ where: { id: request.assignedContactId } });
   if (!contact?.email) throw new AuthzError("Assigned contact has no email", 422);
 
@@ -262,13 +265,14 @@ export async function sendProofRequest(ctx: AuthzContext, proofRequestId: string
       `Request: ${request.title}\nRequired: ${request.requiredEvidence}\n` +
       (request.dueAt ? `Due: ${request.dueAt.toISOString().slice(0, 10)}\n` : "") +
       `\nUpload here (no account needed): ${url}\n` +
-      `Or reply with the file attached to: ${intakeAddress(token)}\n`,
+      (process.env.EMAIL_INTAKE_ENABLED === "true" && process.env.EMAIL_INTAKE_DOMAIN && (process.env.EMAIL_INTAKE_SECRET?.length ?? 0) >= 32
+        ? `Or reply with the file attached to: ${intakeAddress(token)}\n` : ""),
     toContactId: contact.id,
     relatedType: "PROOF_REQUEST",
     relatedId: proofRequestId,
   });
-  await prisma.proofRequest.update({
-    where: { id: proofRequestId },
+  await prisma.proofRequest.updateMany({
+    where: { id: proofRequestId, workspaceId: ctx.workspaceId, status: request.status, decisionAt: request.decisionAt },
     data: { status: "SENT" },
   });
   return { url };
@@ -322,81 +326,90 @@ export async function submitProofViaLink(
   link: SecureLink,
   files: { fileName: string; mime: string; data: Buffer; kind?: DocumentKind }[],
   note?: string,
-  meta?: { ip?: string; device?: string; noticeLang?: LinkLang },
+  meta?: { ip?: string; device?: string; noticeLang?: LinkLang; source?: "EMAIL_INTAKE" | "SECURE_LINK" },
 ) {
   if (link.purpose !== "PROOF_UPLOAD" || link.scopeType !== "PROOF_REQUEST") {
     throw new Error("Link is not a proof-upload link");
   }
-  const request = await prisma.proofRequest.findUnique({ where: { id: link.scopeId } });
+  // scope-audit: validated proof link binds all reads and mutations to its workspace and request.
+  const request = await prisma.proofRequest.findFirst({ where: { id: link.scopeId, workspaceId: link.workspaceId } });
   if (!request) throw new Error("Proof request not found");
 
-  const docs = [];
-  for (const file of files) {
-    const doc = await ingestDocument({
-      workspaceId: link.workspaceId,
-      scopeType: "PROOF_REQUEST",
-      scopeId: request.id,
-      kind: file.kind ?? "OTHER",
-      fileName: file.fileName,
-      mime: file.mime,
-      data: file.data,
-      secureLinkId: link.id,
-    });
-    await logDocumentAccess({
-      workspaceId: link.workspaceId,
-      documentId: doc.id,
-      action: "UPLOADED",
-      secureLinkId: link.id,
-      ip: meta?.ip,
-      device: meta?.device,
-    });
-    docs.push(doc);
+  if (!["OPEN", "SENT", "WAITING_PROOF", "OVERDUE"].includes(request.status)) {
+    throw new AuthzError("This proof request no longer accepts submissions", 409);
   }
 
-  await recordEvidence({
-    workspaceId: link.workspaceId,
-    type: "PROOF_UPLOADED",
-    actorType: "TENANT_LINK",
-    scopeType: "PROOF_REQUEST",
-    scopeId: request.id,
-    payload: {
-      secureLinkId: link.id,
-      documentIds: docs.map((d) => d.id),
-      note: note ?? null,
-    },
-  });
-
-  if (link.contactId) {
-    // The notice version names the language the privacy notice was shown in.
-    const noticeVersion = localizedNoticeVersion(PRIVACY_NOTICE_VERSION, meta?.noticeLang);
-    await prisma.consentRecord.create({
-      data: {
-        workspaceId: link.workspaceId,
-        contactId: link.contactId,
-        purpose: "LINK_INTERACTION",
-        source: "SECURE_LINK",
-        noticeVersion,
-        secureLinkId: link.id,
-      },
+  return prisma.$transaction(async (tx) => {
+    // Compare and claim the open state within the same transaction as the
+    // database evidence. Concurrent submit/decide operations cannot reopen
+    // or add evidence to a terminal request.
+    const submitted = await tx.proofRequest.updateMany({
+      where: { id: request.id, workspaceId: link.workspaceId, status: { in: ["OPEN", "SENT", "WAITING_PROOF", "OVERDUE"] } },
+      data: { status: "SUBMITTED" },
     });
+    if (!submitted.count) throw new AuthzError("This proof request no longer accepts submissions", 409);
+    const docs = [];
+    for (const file of files) {
+      const doc = await ingestDocument({
+        workspaceId: link.workspaceId,
+        scopeType: "PROOF_REQUEST",
+        scopeId: request.id,
+        kind: file.kind ?? "OTHER",
+        fileName: file.fileName,
+        mime: file.mime,
+        data: file.data,
+        secureLinkId: link.id,
+      }, tx);
+      await logDocumentAccess({
+        workspaceId: link.workspaceId,
+        documentId: doc.id,
+        action: "UPLOADED",
+        secureLinkId: link.id,
+        ip: meta?.ip,
+        device: meta?.device,
+      }, tx);
+      docs.push(doc);
+    }
+
     await recordEvidence({
       workspaceId: link.workspaceId,
-      type: "CONSENT_GRANTED",
+      type: "PROOF_UPLOADED",
       actorType: "TENANT_LINK",
       scopeType: "PROOF_REQUEST",
       scopeId: request.id,
-      payload: { contactId: link.contactId, noticeVersion },
-    });
-  }
+      payload: {
+        secureLinkId: link.id,
+        source: meta?.source ?? "SECURE_LINK",
+        documentIds: docs.map((d) => d.id),
+        note: note ?? null,
+      },
+    }, tx);
 
-  // scope-audit: public secure-link upload path (no ctx); the validated link's
-  // workspace + PROOF_REQUEST scope authorize this status flip.
-  await prisma.proofRequest.update({
-    where: { id: request.id },
-    data: { status: "SUBMITTED" },
-  });
-  await clearProofOverdue(request.id, link.workspaceId);
-  return docs;
+    if (link.contactId && meta?.source !== "EMAIL_INTAKE") {
+      // The notice version names the language the privacy notice was shown in.
+      const noticeVersion = localizedNoticeVersion(PRIVACY_NOTICE_VERSION, meta?.noticeLang);
+      await tx.consentRecord.create({
+        data: {
+          workspaceId: link.workspaceId,
+          contactId: link.contactId,
+          purpose: "LINK_INTERACTION",
+          source: "SECURE_LINK",
+          noticeVersion,
+          secureLinkId: link.id,
+        },
+      });
+      await recordEvidence({
+        workspaceId: link.workspaceId,
+        type: "CONSENT_GRANTED",
+        actorType: "TENANT_LINK",
+        scopeType: "PROOF_REQUEST",
+        scopeId: request.id,
+        payload: { contactId: link.contactId, noticeVersion },
+      }, tx);
+    }
+    await clearProofOverdue(request.id, link.workspaceId, tx);
+    return docs;
+  }, { timeout: 30_000 });
 }
 
 /** Approve/reject (T7.5). Rejection re-opens the request. */
@@ -411,8 +424,8 @@ export async function decideProofRequest(
   if (request.status !== "SUBMITTED" && request.status !== "OVERDUE") {
     throw new AuthzError(`Cannot decide a request in status ${request.status}`, 422);
   }
-  const updated = await prisma.proofRequest.update({
-    where: { id },
+  const updated = await prisma.proofRequest.updateMany({
+    where: { id, workspaceId: ctx.workspaceId, status: request.status, decisionAt: request.decisionAt },
     data: {
       status: decision === "APPROVED" ? "APPROVED" : "OPEN", // rejection re-opens
       decisionById: ctx.userId,
@@ -420,6 +433,7 @@ export async function decideProofRequest(
       decisionNote: note ?? null,
     },
   });
+  if (!updated.count) throw new AuthzError("This proof request changed; refresh and try again", 409);
   await recordEvidence({
     workspaceId: ctx.workspaceId,
     type: decision === "APPROVED" ? "PROOF_APPROVED" : "PROOF_REJECTED",
@@ -430,7 +444,7 @@ export async function decideProofRequest(
     scopeId: id,
     payload: { note: note ?? null },
   });
-  return updated;
+  return getProofRequest(ctx, id);
 }
 
 /** Overdue sweep (T7.1): auto-OVERDUE past due + PROOF_OVERDUE flag. Idempotent. */
@@ -444,9 +458,17 @@ export async function sweepOverdueProofRequests(workspaceId?: string): Promise<n
       dueAt: { lt: today },
     },
   });
+  let changed = 0;
   for (const request of overdue) {
-    await prisma.proofRequest.update({ where: { id: request.id }, data: { status: "OVERDUE" } });
-    await raiseProofOverdue(request.id, request.workspaceId);
+    const count = await prisma.$transaction(async (tx) => {
+      const result = await tx.proofRequest.updateMany({
+        where: { id: request.id, workspaceId: request.workspaceId, status: request.status, dueAt: { lt: today } },
+        data: { status: "OVERDUE" },
+      });
+      if (result.count) await raiseProofOverdue(request.id, request.workspaceId, tx);
+      return result.count;
+    });
+    changed += count;
   }
-  return overdue.length;
+  return changed;
 }

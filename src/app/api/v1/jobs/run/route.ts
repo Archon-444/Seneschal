@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { dispatchPending } from "@/server/outbox";
-import { handlers, runDailyJobs } from "@/server/outbox/runner";
+import { drainScheduledOutbox, runDailyJobs } from "@/server/outbox/runner";
 
 // Cron-triggered job pass for serverless deployments (no resident worker):
 // drains the outbox, then runs the daily jobs (late cheques, overdue proofs,
@@ -15,10 +14,26 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const dispatched = await dispatchPending(handlers, 100);
-  await runDailyJobs();
-  // second drain: daily jobs enqueue notifications of their own
-  const dispatchedAfter = await dispatchPending(handlers, 100);
-
-  return NextResponse.json({ ok: true, dispatched: dispatched + dispatchedAfter });
+  let failures = 0;
+  let dispatched = 0;
+  const drain = async () => {
+    try {
+      dispatched += await drainScheduledOutbox();
+    } catch {
+      failures++;
+      console.error("[daily-jobs] outbox drain failed");
+    }
+  };
+  await drain();
+  try {
+    failures += (await runDailyJobs()).failures;
+  } catch {
+    failures++;
+    console.error("[daily-jobs] workspace discovery failed");
+  }
+  // Drain again even on partial failure: other stages may have queued work.
+  await drain();
+  return NextResponse.json({ ok: failures === 0, dispatched, failures }, {
+    status: failures === 0 ? 200 : 503,
+  });
 }

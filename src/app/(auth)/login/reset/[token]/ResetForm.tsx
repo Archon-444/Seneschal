@@ -4,12 +4,13 @@ import { useActionState } from "react";
 import { inputClass } from "@/components/ui";
 import { resetPasswordAction, type ResetState } from "../../actions";
 
-export function ResetForm({ token }: { token: string }) {
+export function ResetForm({ token, invite }: { token: string; invite?: string }) {
   const [state, formAction, pending] = useActionState<ResetState, FormData>(resetPasswordAction, null);
 
   return (
     <form action={formAction} className="rounded border border-ivory-300 bg-white p-6">
       <input type="hidden" name="token" value={token} />
+      {invite && <input type="hidden" name="invite" value={invite} />}
       <label htmlFor="new-password" className="mb-1 block text-[12px] font-medium text-navy-700">
         New password
       </label>

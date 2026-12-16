@@ -162,6 +162,9 @@ describe("renewal concurrency", () => {
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
 
+    const loser = results.find((result) => result.status === "rejected");
+    expect((loser as PromiseRejectedResult).reason).toMatchObject({ status: 409 });
+
     const accepted = await prisma.offer.count({ where: { renewalCaseId: rc.id, status: "ACCEPTED" } });
     expect(accepted).toBe(1);
     const reloaded = await prisma.renewalCase.findUnique({ where: { id: rc.id } });

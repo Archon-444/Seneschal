@@ -43,6 +43,7 @@ function metaAdapter(): ProviderAdapter {
       if (idempotencyKey) payload.biz_opaque_callback_data = idempotencyKey;
       const res = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
         method: "POST",
+        signal: AbortSignal.timeout(15_000),
         headers: {
           Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`,
           "Content-Type": "application/json",

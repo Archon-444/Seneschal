@@ -6,6 +6,7 @@ import { loginWithPassword, requestPasswordReset, resetPassword, revokeSession }
 import {
   SESSION_COOKIE,
   establishSessionCookie,
+  invitePath,
   landSignedIn,
 } from "@/server/auth/request";
 import { consumeRateLimit } from "@/server/services/rateLimit";
@@ -43,6 +44,8 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
   if ("error" in result) return { error: result.error };
 
   await establishSessionCookie(result.sessionToken);
+  const next = invitePath(formData.get("invite"));
+  if (next) redirect(next);
   return landSignedIn();
 }
 
@@ -66,6 +69,8 @@ export async function resetPasswordAction(_prev: ResetState, formData: FormData)
   const result = await resetPassword(token, password, await clientMeta());
   if ("error" in result) return { error: result.error };
   await establishSessionCookie(result.sessionToken);
+  const next = invitePath(formData.get("invite"));
+  if (next) redirect(next);
   return landSignedIn();
 }
 

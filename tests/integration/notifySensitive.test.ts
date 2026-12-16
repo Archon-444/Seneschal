@@ -1,6 +1,7 @@
+import { hashPassword } from "@/server/crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { makeWorkspace, prisma, resetDb } from "../helpers";
-import { requestPasswordReset, resetPassword, setUserPassword } from "@/server/auth";
+import { requestPasswordReset, resetPassword } from "@/server/auth";
 import { deliverNotification, notify } from "@/server/notify";
 import { dispatchPending } from "@/server/outbox";
 import { redactedBodyFor } from "@/server/notify/categories";
@@ -19,7 +20,7 @@ async function resetUser() {
   await prisma.membership.create({
     data: { workspaceId: W.workspaceId, userId: user.id, role: "FIDUCIARY" },
   });
-  await setUserPassword(user.id, "test-passphrase");
+  await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword("test-passphrase") } });
   return { workspaceId: W.workspaceId, email, userId: user.id };
 }
 

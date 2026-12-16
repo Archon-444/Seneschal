@@ -75,15 +75,24 @@ export function newStorageKey(workspaceId: string, fileName: string): string {
 
 const DEFAULT_TTL_SECONDS = 300;
 
-/** Build a signed, expiring download URL for a document. */
-export function signedFileUrl(documentId: string, ttlSeconds = DEFAULT_TTL_SECONDS): string {
-  const expires = Math.floor(Date.now() / 1000) + ttlSeconds;
-  const sig = signPayload(`file:${documentId}:${expires}`);
-  return `/api/v1/files/${documentId}?expires=${expires}&sig=${sig}`;
+type FileAudience = { userId: string; workspaceId: string };
+
+function fileGrant(documentId: string, expires: number, audience: FileAudience, contractPackId?: string): string {
+  return JSON.stringify(["file-v2", documentId, expires, audience.userId, audience.workspaceId, contractPackId ?? null]);
 }
 
-export function verifyFileUrl(documentId: string, expires: string, sig: string): boolean {
+/** Build a signed, expiring, principal-bound download URL. */
+export function signedFileUrl(documentId: string, audience: FileAudience, contractPackId?: string): string {
+  const expires = Math.floor(Date.now() / 1000) + DEFAULT_TTL_SECONDS;
+  const sig = signPayload(fileGrant(documentId, expires, audience, contractPackId));
+  const params = new URLSearchParams({ expires: String(expires), sig });
+  if (contractPackId) params.set("pack", contractPackId);
+  return `/api/v1/files/${documentId}?${params}`;
+}
+
+export function verifyFileUrl(documentId: string, expires: string, sig: string, audience: FileAudience, contractPackId?: string): boolean {
   const exp = Number(expires);
-  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
-  return verifySignature(`file:${documentId}:${exp}`, sig);
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(exp) || exp < now || exp > now + DEFAULT_TTL_SECONDS) return false;
+  return verifySignature(fileGrant(documentId, exp, audience, contractPackId), sig);
 }

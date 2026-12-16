@@ -53,7 +53,7 @@ async function upsertDeadline(
     } as Prisma.InputJsonValue,
   };
   if (existing) {
-    return db.deadline.update({ where: { id: existing.id }, data });
+    return db.deadline.updateMany({ where: { id: existing.id, status: "OPEN" }, data });
   }
   return db.deadline.create({
     data: {
@@ -84,7 +84,10 @@ export async function settleRenewalDeadlines(
 }
 
 /** Recompute all deadlines for a tenancy from its current state. */
-export async function regenerateDeadlinesForTenancy(tenancyId: string, db: Db = prisma) {
+export async function regenerateDeadlinesForTenancy(tenancyId: string, db?: Db): Promise<void> {
+  if (!db) return prisma.$transaction((tx) => regenerateDeadlinesForTenancy(tenancyId, tx));
+  // Serialize derivation for one tenancy, even when called directly (e.g. seed).
+  await db.$queryRaw`SELECT id FROM "Tenancy" WHERE id = ${tenancyId} FOR NO KEY UPDATE`;
   // scope-audit: system derivation. Callers (createTenancy, setPaymentSchedule,
   // import commit, mint) have already gated the tenancy; this recomputes that
   // tenancy's own deadlines and touches nothing outside it.

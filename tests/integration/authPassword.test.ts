@@ -6,9 +6,9 @@ import {
   loginWithPassword,
   requestPasswordReset,
   resetPassword,
-  setUserPassword,
+  sessionUser,
 } from "@/server/auth";
-import { hashToken } from "@/server/crypto";
+import { hashPassword, hashToken } from "@/server/crypto";
 
 // Password door: unknown emails share the same failure message, lockout after
 // MAX_LOGIN_FAILURES includes the correct password, reset tokens are hashed
@@ -28,7 +28,7 @@ beforeEach(async () => {
   await prisma.membership.create({
     data: { workspaceId: W.workspaceId, userId: user.id, role: "FIDUCIARY" },
   });
-  await setUserPassword(userId, PASSWORD);
+  await prisma.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(PASSWORD) } });
 });
 
 function payloadBody(payload: unknown): string | undefined {
@@ -186,6 +186,23 @@ describe("password reset", () => {
     expect(await resetPassword(expiredToken, "fresh-passphrase")).toEqual({
       error: "This reset link is no longer valid.",
     });
+  });
+
+  it("allows one concurrent redemption and invalidates every prior session", async () => {
+    const original = await Promise.all([loginWithPassword(email, PASSWORD), loginWithPassword(email, PASSWORD)]);
+    await Promise.all([requestPasswordReset(email), requestPasswordReset(email)]);
+    expect(await prisma.passwordReset.count({ where: { userId } })).toBe(1);
+    const mail = await prisma.outbox.findFirstOrThrow({ where: { topic: "notification.send" } });
+    const token = tokenFromResetMail(mail.payload);
+    const results = await Promise.all([resetPassword(token, "replacement-passphrase"), resetPassword(token, "other-valid-passphrase")]);
+    const sessions = results.flatMap((r) => "sessionToken" in r ? [r.sessionToken] : []);
+    expect(sessions).toHaveLength(1);
+    for (const r of original) {
+      expect("sessionToken" in r).toBe(true);
+      if ("sessionToken" in r) expect(await sessionUser(r.sessionToken)).toBeNull();
+    }
+    expect(await sessionUser(sessions[0])).toMatchObject({ id: userId });
+    expect(await prisma.session.count({ where: { userId, revokedAt: null } })).toBe(1);
   });
 
   it("after reset, the new password signs in and the old one does not", async () => {

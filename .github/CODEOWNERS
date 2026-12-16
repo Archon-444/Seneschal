@@ -20,6 +20,16 @@
 # Secure links mint bearer tokens; notify/ fans out to external recipients.
 /src/server/services/secureLinks.ts        @Archon-444
 /src/server/notify/                        @Archon-444
+/src/server/auth/                          @Archon-444
+/src/server/services/members.ts            @Archon-444
+/src/server/services/delegateScope.ts      @Archon-444
+/src/server/storage/                       @Archon-444
+/src/server/extraction/                    @Archon-444
+/src/app/api/                              @Archon-444
+/src/app/invite/                           @Archon-444
+/src/app/link/                             @Archon-444
+/prisma/migrations/                        @Archon-444
+/scripts/audit-production-deps.mjs         @Archon-444
 
 # The scope-audit gate itself + CI must not be silently weakened.
 /scripts/scope-audit.mjs                   @Archon-444

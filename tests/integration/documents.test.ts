@@ -54,11 +54,12 @@ describe("upload pipeline (T5.1)", () => {
     const parsed = new URL(url, "http://localhost:3000");
     const expires = parsed.searchParams.get("expires")!;
     const sig = parsed.searchParams.get("sig")!;
-    expect(verifyFileUrl(doc.id, expires, sig)).toBe(true);
+    expect(verifyFileUrl(doc.id, expires, sig, W.ctx)).toBe(true);
+    expect(verifyFileUrl(doc.id, expires, sig, { ...W.ctx, userId: "another-principal" })).toBe(false);
     // expired timestamp fails
-    expect(verifyFileUrl(doc.id, "100", sig)).toBe(false);
+    expect(verifyFileUrl(doc.id, "100", sig, W.ctx)).toBe(false);
     // signature for another document fails
-    expect(verifyFileUrl("other-doc-id", expires, sig)).toBe(false);
+    expect(verifyFileUrl("other-doc-id", expires, sig, W.ctx)).toBe(false);
   });
 });
 
