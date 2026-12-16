@@ -110,7 +110,7 @@ export default async function ExtractionReviewPage({
   if (job!.status !== "EXTRACTED" && job!.status !== "REVIEWING") {
     return (
       <>
-        <BackLink href="/imports" label="Import & extract" />
+        <BackLink href="/imports" label="Import tenancies" />
         <PageHeader title="Extraction job" subtitle={`This job is ${job!.status} and no longer reviewable.`} />
       </>
     );
@@ -127,7 +127,7 @@ export default async function ExtractionReviewPage({
   if (!isTenancyShapedExtraction(fields)) {
     return (
       <>
-        <BackLink href="/imports" label="Import & extract" />
+        <BackLink href="/imports" label="Import tenancies" />
         <PageHeader
           eyebrow="Extraction"
           title="Not a tenancy document"
@@ -176,7 +176,7 @@ export default async function ExtractionReviewPage({
 
   return (
     <>
-      <BackLink href="/imports" label="Import & extract" />
+      <BackLink href="/imports" label="Import tenancies" />
       <PageHeader
         eyebrow="Scan · review · commit"
         title="Review extracted tenancy"

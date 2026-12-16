@@ -42,7 +42,7 @@ export const NAV: NavItem[] = [
   { href: "/vault", label: "Document vault", icon: "vault", cap: "documents.read", zone: "WORK", tier: "secondary" },
   { href: "/contacts", label: "Contacts", icon: "contacts", cap: "contacts.read", zone: "WORK", tier: "secondary" },
   { href: "/reports", label: "Reports", icon: "reports", cap: "reports.read", zone: "WORK", tier: "secondary" },
-  { href: "/imports", label: "Import & extract", icon: "imports", cap: "imports.manage", zone: "WORK", tier: "secondary" },
+  { href: "/imports", label: "Import tenancies", icon: "imports", cap: "imports.manage", zone: "WORK", tier: "secondary" },
   // MANAGE — in-org people & access (Assignments folded in on the page, not a top-level item)
   { href: "/members", label: "Members & access", icon: "contacts", cap: "members.read", zone: "MANAGE" },
 ];

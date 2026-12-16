@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { type AuthzContext, AuthzError, assertSameWorkspace, require_, scope } from "../authz";
 import { recordEvidence } from "../evidence";
+import { extractionModeForWorkspace } from "../config/extractionAvailability";
 import { isAllowedExternalDocument } from "../extraction/validate";
 import { readDocumentBytes } from "./documents";
 import { addImportRows, commitImportBatch, createImportBatch, type ImportRowData } from "./imports";
@@ -28,17 +29,15 @@ export interface ExtractionProvider {
 }
 
 async function provider(workspaceId: string, mime: string, data: Buffer): Promise<ExtractionProvider> {
-  const external = ["anthropic", "gemini"].includes(process.env.EXTRACTION_PROVIDER ?? "");
-  if (external) {
-    const approved = (process.env.EXTRACTION_APPROVED_WORKSPACE_IDS ?? "").split(",").map((id) => id.trim());
-    if (process.env.EXTRACTION_EXTERNAL_ENABLED !== "true" || !approved.includes(workspaceId)
-      || !isAllowedExternalDocument(mime, data)) throw new Error("External extraction not approved for this document");
+  const mode = extractionModeForWorkspace(workspaceId);
+  if (mode === "disabled" || (mode !== "mock" && !isAllowedExternalDocument(mime, data))) {
+    throw new Error("Extraction is not available for this document");
   }
-  if (process.env.EXTRACTION_PROVIDER === "anthropic") {
+  if (mode === "anthropic") {
     const { anthropicProvider } = await import("../extraction/anthropic");
     return anthropicProvider();
   }
-  if (process.env.EXTRACTION_PROVIDER === "gemini") {
+  if (mode === "gemini") {
     const { geminiProvider } = await import("../extraction/gemini");
     return geminiProvider();
   }
@@ -48,6 +47,9 @@ async function provider(workspaceId: string, mime: string, data: Buffer): Promis
 
 export async function createExtractionJob(ctx: AuthzContext, documentId: string) {
   require_(ctx, "imports.manage");
+  if (extractionModeForWorkspace(ctx.workspaceId) === "disabled") {
+    throw new AuthzError("Document extraction isn’t available for this workspace", 422);
+  }
   const doc = await prisma.document.findUnique({ where: { id: documentId } });
   assertSameWorkspace(ctx, doc);
   return prisma.extractionJob.create({

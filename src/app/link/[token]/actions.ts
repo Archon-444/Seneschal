@@ -74,13 +74,13 @@ export async function decideApprovalAction(
   }
 
   try {
-    await decideApprovalViaLink(token, decision, comment);
+    const recorded = await decideApprovalViaLink(token, decision, comment);
+    return { status: "done", decision, comment, recordedAt: recorded.recordedAt };
   } catch (e) {
     const status = e instanceof AuthzError ? e.status : 500;
     if (status === 409) return { status: "error", message: "This decision has already been recorded." };
     return { status: "error", message: "This link is no longer available." };
   }
-  return { status: "done", decision, comment, recordedAt: new Date().toISOString() };
 }
 
 export async function respondToOfferAction(

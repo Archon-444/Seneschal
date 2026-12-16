@@ -89,22 +89,24 @@ async function signableTerms(db: Prisma.TransactionClient, workspaceId: string, 
     include: { property: true },
   });
   if (!tenancy) return null;
+  let currentAnnualRent: number | null = null;
   if (offer.renewalCaseId) {
     const current = await db.renewalCase.findFirst({
       where: {
         id: offer.renewalCaseId, workspaceId, tenancyId: tenancy.id, propertyId: tenancy.propertyId,
         currentOfferId: offer.id, archivedAt: null, status: { notIn: ["RENEWED", "DECLINED", "LAPSED"] },
       },
-      select: { id: true },
+      select: { currentRentSnapshot: true },
     });
     if (!current) return null;
+    currentAnnualRent = Number(current.currentRentSnapshot);
   }
   const ownerId = tenancy.landlordContactId ?? tenancy.property.ownerContactId;
   if (!ownerId || !await db.contact.findFirst({
     where: { id: ownerId, workspaceId, kind: "OWNER", archivedAt: null }, select: { id: true },
   })) return null;
   const payloadHash = sha256Hex(JSON.stringify(offerApprovalSnapshot(offer, tenancy.property)));
-  return { offer, tenancy, ownerId, payloadHash };
+  return { offer, tenancy, ownerId, payloadHash, currentAnnualRent };
 }
 
 export async function requestOwnerApproval(
@@ -325,11 +327,17 @@ export async function getApprovalForLink(link: SecureLink) {
   if (!live || live.scopeId !== link.scopeId || live.contactId !== link.contactId || (live.maxUses != null && live.useCount >= live.maxUses)) return null;
   const terms = await pendingTerms(prisma, live);
   if (!terms) return null;
-  const { offer, tenancy, approval } = terms;
+  const { offer, tenancy, approval, currentAnnualRent } = terms;
+  const workspace = await prisma.workspace.findFirst({
+    where: { id: live.workspaceId, suspendedAt: null, archivedAt: null },
+    select: { name: true },
+  });
+  if (!workspace) return null;
   const p = tenancy.property;
   return {
     approvalId: approval.id, offerId: offer.id, version: offer.version, party: offer.party,
-    annualRent: Number(offer.annualRent), paymentSchedule: offer.paymentSchedule,
+    annualRent: Number(offer.annualRent), currentAnnualRent, requester: workspace.name,
+    paymentSchedule: offer.paymentSchedule,
     paymentMethod: offer.paymentMethod, termMonths: offer.termMonths,
     startDate: offer.proposedStartDate ?? offer.startDate, endDate: offer.proposedEndDate,
     unit: [p.community, p.building, p.unitNo].filter(Boolean).join(" · "),
@@ -346,9 +354,10 @@ export async function decideApprovalViaLink(token: string, decision: ApprovalDec
     const terms = await pendingTerms(tx, link);
     if (!terms || !(await consumeLinkUse(link.id, tx)).consumed) throw unavailable();
     const { offer, approval, tenancy } = terms;
+    const decidedAt = new Date();
     const claim = await tx.approval.updateMany({
       where: { id: approval.id, workspaceId: link.workspaceId, ...OPEN_PENDING },
-      data: { decision, decidedAt: new Date() },
+      data: { decision, decidedAt },
     });
     if (claim.count !== 1) throw new AuthzError("Already decided", 409);
     const note = clampApprovalComment(comment);
@@ -366,8 +375,16 @@ export async function decideApprovalViaLink(token: string, decision: ApprovalDec
         offerStatus: offer.status, ...(note ? { comment: note } : {}),
       },
     }, tx);
-    return { approvalId: approval.id, renewalCaseId: offer.renewalCaseId };
+    return { approvalId: approval.id, renewalCaseId: offer.renewalCaseId, decidedAt };
   });
-  if (result.renewalCaseId) await evaluateRenewalRisk(result.renewalCaseId);
-  return { approvalId: result.approvalId, decision };
+  if (result.renewalCaseId) {
+    // Risk refresh is downstream of the durable record. A failure must not
+    // hide the receipt for a decision whose one-time link was already used.
+    try {
+      await evaluateRenewalRisk(result.renewalCaseId);
+    } catch {
+      console.warn("[owner-approval] risk refresh failed after decision commit", { approvalId: result.approvalId });
+    }
+  }
+  return { approvalId: result.approvalId, decision, recordedAt: result.decidedAt.toISOString() };
 }

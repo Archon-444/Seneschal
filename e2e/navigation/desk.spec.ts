@@ -86,7 +86,7 @@ test("the Desk lands on the relevant review and returns to the same unit", async
   await task.getByRole("button", { name: /^Preview / }).click();
   const panel = page.getByRole("region", { name: "Task preview" });
   const property = await panel.getByRole("link", { name: "Property file" }).getAttribute("href");
-  await panel.getByRole("link", { name: "Review renewal" }).click();
+  await panel.getByRole("link", { name: "Create successor tenancy" }).click();
   await expect(page).toHaveURL(`/renewals/${readyToCompleteTenancyId}?view=terms#active-task`);
   const review = page.getByRole("region", { name: "Renewal review" });
   await expect(review).toContainText("AED 4,000 more per year");

@@ -107,6 +107,7 @@ describe("absentee-owner APPROVAL link", () => {
     const approval = await prisma.approval.findUniqueOrThrow({ where: { id: decided.approvalId } });
     expect(approval.decision).toBe("APPROVED");
     expect(approval.decidedAt).not.toBeNull();
+    expect(decided.recordedAt).toBe(approval.decidedAt?.toISOString());
 
     const granted = await prisma.evidenceEvent.findFirstOrThrow({
       where: { type: "APPROVAL_GRANTED", scopeId: offer.id },
@@ -210,6 +211,31 @@ describe("absentee-owner APPROVAL link", () => {
     await expect(decideApprovalViaLink(offerToken, "APPROVED")).rejects.toMatchObject({ status: 400 });
     expect((await prisma.secureLink.findUniqueOrThrow({ where: { id: offerLink.id } })).useCount).toBe(0);
     expect((await prisma.approval.findUniqueOrThrow({ where: { id: approvalId } })).decision).toBeNull();
+  });
+
+  it("projects the requesting workspace and opening rent from the offer’s own renewal case", async () => {
+    const { offer } = await openCaseAndOffer();
+    const other = await makeWorkspace("Another Workspace");
+    const { url } = await requestOwnerApproval(W.ctx, { offerId: offer.id, contactId: ownerId });
+    const validation = await validateLinkToken(url.split("/link/")[1]!);
+    if (!validation.ok) throw new Error("Expected active approval link");
+    // A later correction to the underlying tenancy is not the pinned case baseline.
+    await prisma.tenancy.update({ where: { id: tenancyId }, data: { annualRent: 97_000 } });
+    const view = await getApprovalForLink(validation.link);
+    expect(view).toMatchObject({
+      requester: "Owner approval WS", currentAnnualRent: 80_000, annualRent: 84_000, version: offer.version,
+    });
+    expect(view).not.toHaveProperty("ownerId");
+    expect(await getApprovalForLink({ ...validation.link, workspaceId: other.workspaceId })).toBeNull();
+  });
+
+  it("omits the baseline for a legacy offer without a renewal case", async () => {
+    const { offer } = await openCaseAndOffer();
+    await prisma.offer.update({ where: { id: offer.id }, data: { renewalCaseId: null } });
+    const { url } = await requestOwnerApproval(W.ctx, { offerId: offer.id, contactId: ownerId });
+    const validation = await validateLinkToken(url.split("/link/")[1]!);
+    if (!validation.ok) throw new Error("Expected active approval link");
+    expect(await getApprovalForLink(validation.link)).toMatchObject({ currentAnnualRent: null });
   });
 
   it("getApprovalForLink returns null for a wrong-purpose or already-decided link", async () => {

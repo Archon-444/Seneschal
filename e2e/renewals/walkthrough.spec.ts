@@ -69,14 +69,14 @@ test("operator completes the renewal loop and can inspect the successor evidence
   await page.goto(`/renewals/${tenancyId}?view=terms`);
   await expect(page.getByRole("heading", { name: "Complete renewal" }).first()).toBeVisible();
   await page.getByRole("button", { name: "Create successor tenancy" }).click();
-  await expect(page.getByRole("heading", { name: "Review completed renewal" }).first()).toBeVisible();
   await expect(page).toHaveURL(`/renewals/${tenancyId}?view=evidence`);
+  await expect(page.getByRole("link", { name: "View completion receipt" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Renewal complete" })).toBeVisible();
   await expect(page.getByText(/successor term/i)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Successor tenancy created" })).toBeVisible();
   await page.goto(`/renewals/${tenancyId}?view=terms`);
   await expect(page.getByRole("button", { name: "Create successor tenancy" })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Review completed renewal" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "View completion receipt" })).toBeVisible();
 
   const predecessor = await prisma.tenancy.findUniqueOrThrow({ where: { id: tenancyId } });
   const successor = await prisma.tenancy.findFirstOrThrow({ where: { renewsFromTenancyId: tenancyId } });

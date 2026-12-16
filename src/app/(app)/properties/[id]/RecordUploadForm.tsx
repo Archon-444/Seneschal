@@ -36,10 +36,6 @@ export function RecordUploadForm({ scopeType, scopeId, back }: { scopeType: stri
           ))}
         </select>
       </RecordField>
-      <label className="flex h-9 items-center gap-2 text-[13.5px] text-ink-soft">
-        <input type="checkbox" name="extract" value="yes" />
-        Extract fields (review before commit)
-      </label>
       <RecordSubmitButton variant="secondary" pendingLabel="Uploading…" disabled={!!sizeError}>
         Upload
       </RecordSubmitButton>
