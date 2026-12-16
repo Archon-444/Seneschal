@@ -179,8 +179,8 @@ user menu (`/settings`, `/notifications`). Marketplace routes (`/enquiries`,
 Scripted pass proving the P1 exit criteria, on a seeded database with `pnpm dev`
 and `pnpm worker` running:
 
-1. **Onboard via OCR** — Imports → "Extract from document", upload
-   `fixtures/pdf/fixture-1-contract-marina.pdf` (`EXTRACTION_PROVIDER=mock`
+1. **Onboard via OCR** — Imports → "Try extraction with a sample document", upload
+   `fixtures/pdf/fixture-1-contract-marina.pdf` (`EXTRACTION_PROVIDER=mock EXTRACTION_DEMO_FIXTURES=true`
    replays the recorded output; extract is on by default). The review screen
    shows landlord, tenant, asset and term — each with confidence and the source
    snippet. Match an existing contact or leave “create new”. Correct any field,

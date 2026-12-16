@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { deliveryLabel } from "@/server/notify/delivery";
+import { canActOnRenewal, renewalActionLinkText } from "@/lib/renewalActionCopy";
 import { renewalApprovalRequired } from "@/server/services/workspace";
 import { ownerSignOffStatus } from "@/server/services/approvals";
 import Link from "next/link";
@@ -48,8 +49,8 @@ import { RenewalForm } from "./RenewalForm";
 import { RequestOwnerApprovalForm } from "./RequestOwnerApprovalForm";
 
 // The renewal case, in the Record look (CLAUDE.md, screen order step 2): the
-// tenancy lifeline on top, the renewal bundle of exhibits below it, then the
-// case file in four views. Every write still goes through the same server
+// action brief and working view first, with timeline and exhibits below.
+// Every write still goes through the same server
 // actions and services; this page only changes how the record reads.
 
 type WorkspaceView = "case" | "terms" | "evidence" | "details";
@@ -91,7 +92,12 @@ export default async function RenewalWorkspacePage({
   const t = risk.tenancy;
   const property = t.property;
   const unit = [property.community, property.building, property.unitNo].filter(Boolean).join(" · ") || "Unit";
-  const responsible = risk.nextAction.responsibleLayer ?? "Review owner";
+  const action = risk.nextAction;
+  const canAct = canActOnRenewal(action, capabilities);
+  const responsible = action.responsibleLayer;
+  const isClosed = action.code === "REVIEW_COMPLETED_CASE" || action.code === "NO_ACTION";
+  const isWaiting = action.code === "AWAIT_TENANT";
+  const showNoticeDate = !isClosed && !isWaiting && risk.currentNotice?.status !== "SERVED";
   const renewalYear = new Date(t.endDate.getTime() + 86_400_000).getUTCFullYear();
   const hrefFor = (exhibit: Exhibit) => `/renewals/${tenancyId}?view=${exhibit.view}`;
 
@@ -123,32 +129,40 @@ export default async function RenewalWorkspacePage({
             <Chip tone={caseTone(risk)}>{caseStatusWords(risk)}</Chip>
           </p>
         </div>
-        <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-5 gap-y-3 border-t border-sheet-line pt-4">
-          <div>
-            <h2 className="text-[15px] font-semibold">{risk.nextAction.label}</h2>
-            <p className="text-[12.5px] text-ink-soft">
-              {responsible}
-              {risk.nextAction.urgency !== "NONE" && <> · {risk.nextAction.urgency.toLowerCase()} priority</>}
-            </p>
-          </div>
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
-            <a
-              className={recordButtonClass("primary")}
-              href={risk.nextAction.href}
-            >
-              Go to current task
-            </a>
-            {capabilities.canExportEvidence && (
-              <RecordLinkButton href={`/api/v1/tenancies/${tenancyId}/evidence-pack.pdf`}>Download evidence pack</RecordLinkButton>
-            )}
-          </div>
-        </div>
       </header>
 
-      <div className="space-y-5">
-        <Lifeline line={lifeline} />
-        <ExhibitStrip exhibits={exhibits} title={`Renewal ${renewalYear} bundle`} hrefFor={hrefFor} current={view} />
-      </div>
+      <section aria-labelledby="case-brief" className="mb-5 rounded-md border border-sheet-line bg-white p-4 sm:p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="case-brief" className="text-[15px] font-semibold">
+            {isClosed ? "Case outcome" : isWaiting ? "Waiting on tenant" : "Next step"}
+          </h2>
+          {!isClosed && !isWaiting && (action.urgency === "CRITICAL" || action.urgency === "WARN") && (
+            <Chip tone={action.urgency === "CRITICAL" ? "gap" : "pending"}>
+              {action.urgency === "CRITICAL" ? "Urgent" : "Needs review"}
+            </Chip>
+          )}
+          {!canAct && <Chip tone="neutral">View only</Chip>}
+          {action.approvalBlocked && <Chip tone="pending">Owner sign-off required</Chip>}
+        </div>
+        <p className="mt-2 text-sm leading-relaxed text-ink">{action.reason}</p>
+        {(responsible || showNoticeDate) && (
+          <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-[13px]">
+            {responsible && <div><dt className="text-ink-soft">{isWaiting ? "Waiting on" : "Responsible role"}</dt><dd className="font-medium">{responsible}</dd></div>}
+            {showNoticeDate && <div><dt className="text-ink-soft">{risk.gatePassed ? "Notice deadline passed" : "Notice deadline"}</dt><dd className="figure font-medium">{formatDubaiDate(risk.noticeGateAt)} · Dubai</dd></div>}
+          </dl>
+        )}
+        {receipt && (
+          <p id="saved-step" role="status" className="mt-4 scroll-mt-24 border-l-2 border-onfile bg-onfile-tint px-4 py-3 text-sm text-ink">
+            <strong className="text-onfile">Saved</strong> · {receipt.label} · <span className="figure">{formatDubaiDateTime(receipt.at)}</span>
+          </p>
+        )}
+        <div className="mt-4 flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
+          <a className={recordButtonClass("primary")} href={action.href}>{renewalActionLinkText(action, capabilities)}</a>
+          {capabilities.canExportEvidence && (
+            <RecordLinkButton href={`/api/v1/tenancies/${tenancyId}/evidence-pack.pdf`}>Download evidence pack</RecordLinkButton>
+          )}
+        </div>
+      </section>
 
       <div className="mt-6">
         <FolderTabs
@@ -156,12 +170,6 @@ export default async function RenewalWorkspacePage({
           current={view}
           tabs={VIEWS.map((candidate) => ({ ...candidate, href: `/renewals/${tenancyId}?view=${candidate.value}` }))}
         >
-          {receipt && (
-            <p id="saved-step" role="status" className="mb-5 scroll-mt-24 border-l-2 border-onfile bg-onfile-tint px-4 py-3 text-sm text-ink">
-              <strong className="text-onfile">Saved</strong> · {receipt.label} · {" "}
-              <span className="figure">{formatDubaiDateTime(receipt.at)}</span>
-            </p>
-          )}
           {view === "case" && <CaseView risk={risk} tasks={tasks} tenancyId={tenancyId} canWrite={capabilities.canWrite} canDecide={capabilities.canDecide} />}
           {view === "terms" && (
             <TermsView approvalRequired={approvalRequired} signOff={signOff} risk={risk} tenancyId={tenancyId} canWrite={capabilities.canWrite} canDecide={capabilities.canDecide} />
@@ -177,6 +185,14 @@ export default async function RenewalWorkspacePage({
           )}
           {view === "details" && <DetailsView risk={risk} successor={successor} />}
         </FolderTabs>
+      </div>
+
+      <div className="mt-6 space-y-5">
+        <details className="rounded-md border border-sheet-line bg-white">
+          <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold">View tenancy timeline</summary>
+          <div className="px-3 pb-3"><Lifeline line={lifeline} /></div>
+        </details>
+        <ExhibitStrip exhibits={exhibits} title={`Renewal ${renewalYear} bundle`} hrefFor={hrefFor} current={view} />
       </div>
 
       <RecordFootnote>

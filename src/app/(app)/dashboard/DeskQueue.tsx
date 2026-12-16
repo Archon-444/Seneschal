@@ -76,7 +76,7 @@ function Preview({ entry, canReadProperties }: { entry: DeskEntry; canReadProper
       </dl>
       <p className="my-4 border-l-2 border-gold-500 bg-desk px-3 py-3 text-[13px] leading-relaxed">{entry.reason}</p>
       <div className="flex flex-wrap gap-2 [&>a]:grow">
-        <RecordLinkButton variant="primary" href={entry.href}>{renewal ? "Review renewal" : "Open record"}</RecordLinkButton>
+        <RecordLinkButton variant="primary" href={entry.href}>{renewal?.linkText ?? (entry.party ? "Review follow-up" : "Open record")}</RecordLinkButton>
         {renewal && canReadProperties && <RecordLinkButton href={`/properties/${renewal.propertyId}`}>Property file</RecordLinkButton>}
       </div>
     </div>
@@ -91,9 +91,9 @@ export function DeskQueue({ desk, heading, canReadProperties, canAssign, filtere
   filtered: boolean;
 }) {
   const groups = [
-    { title: heading, items: desk.team, idle: { tone: "neutral", text: "Due" }, empty: "No steps are waiting in this view." },
-    { title: "Chasing", items: desk.chasing, idle: { tone: "pending", text: "Waiting" }, empty: "No outstanding replies, proofs or payments in this view." },
-    { title: "Next 30 days", items: desk.ahead, idle: { tone: "neutral", text: "Scheduled" }, empty: "No other dates in this view fall in the next 30 days." },
+    { id: "needs-action", short: "Needs action", title: heading, items: desk.team, idle: { tone: "neutral", text: "Due" }, empty: "No steps are waiting in this view." },
+    { id: "waiting", short: "Waiting on someone", title: "Waiting on someone", items: desk.chasing, idle: { tone: "pending", text: "Waiting" }, empty: "No outstanding replies, proofs or payments in this view." },
+    { id: "upcoming", short: "Upcoming", title: "Next 30 days", items: desk.ahead, idle: { tone: "neutral", text: "Scheduled" }, empty: "No other dates in this view fall in the next 30 days." },
   ] as const;
   // Only resolve a preview from the scoped, filtered list. Browser Back can
   // restore it without fetching a record selected by an arbitrary URL.
@@ -121,9 +121,18 @@ export function DeskQueue({ desk, heading, canReadProperties, canAssign, filtere
   }
 
   return (
+    <>
+    <nav aria-label="Jump to a Desk group" className="mb-4 flex flex-wrap gap-2">
+      {groups.map(({ id, short, items }) => (
+        <a key={id} href={`#desk-${id}`}
+          className="inline-flex min-h-11 items-center gap-2 rounded-md border border-sheet-line bg-white px-3 text-[13px] text-ink hover:underline">
+          {short} <span className="figure font-semibold">{items.length}</span>
+        </a>
+      ))}
+    </nav>
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
       <div className="min-w-0 space-y-4">
-        {groups.map(({ title, items, idle, empty }) => {
+        {groups.map(({ id, title, items, idle, empty }) => {
           const overdue = items.filter((entry) => entry.overdue).length;
           const rows = (list: DeskEntry[]) => (
             <ul>
@@ -154,7 +163,8 @@ export function DeskQueue({ desk, heading, canReadProperties, canAssign, filtere
             </ul>
           );
           return (
-            <Sheet key={title} label={title} className="!px-0 !py-0">
+            <div key={id} id={`desk-${id}`} tabIndex={-1} className="scroll-mt-20">
+            <Sheet label={title} className="!px-0 !py-0">
               <SheetHeading className="!mb-0 px-4 py-3.5" meta={
                 <><span className="figure">{items.length}</span>{overdue > 0 && <> · <span className="text-gap">{overdue} overdue</span></>}</>
               }>{title}</SheetHeading>
@@ -170,6 +180,7 @@ export function DeskQueue({ desk, heading, canReadProperties, canAssign, filtere
                 </details>
               )}
             </Sheet>
+            </div>
           );
         })}
       </div>
@@ -177,5 +188,6 @@ export function DeskQueue({ desk, heading, canReadProperties, canAssign, filtere
         <div aria-live="polite" aria-atomic="true"><Preview entry={active} canReadProperties={canReadProperties} /></div>
       </Sheet>
     </div>
+    </>
   );
 }

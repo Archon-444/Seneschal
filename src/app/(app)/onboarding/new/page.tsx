@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { hasCapability } from "@/server/authz";
+import { extractionModeForWorkspace } from "@/server/config/extractionAvailability";
 import { requireCtx } from "@/server/auth/request";
 import { listContacts } from "@/server/services/contacts";
 import { listClients } from "@/server/services/clients";
@@ -13,6 +15,8 @@ import { onboardTenancyAction } from "../../actions";
 
 export default async function OnboardingPage() {
   const ctx = await requireCtx();
+  const showImports = hasCapability(ctx, "imports.manage");
+  const mode = showImports && hasCapability(ctx, "documents.write") ? extractionModeForWorkspace(ctx.workspaceId) : "disabled";
   const [contacts, clients, properties] = await Promise.all([
     listContacts(ctx),
     listClients(ctx),
@@ -28,13 +32,14 @@ export default async function OnboardingPage() {
         title="New tenancy from Ejari"
         subtitle="Capture the landlord, tenant, asset and contract in one pass. Reuse an existing record from a dropdown, or fill the fields to create a new one. Only the contract dates and rent are required."
       />
-      <p className="mb-6 max-w-3xl text-sm text-muted">
-        Have the contract as a PDF or photo?{" "}
-        <Link href="/imports" className="text-navy-700 underline underline-offset-2">
-          Scan it and review the proposed fields
-        </Link>{" "}
-        — same records, with a human confirm before anything is trusted.
-      </p>
+      {showImports && (
+        <p className="mb-6 max-w-3xl text-sm text-muted">
+          {mode === "anthropic" || mode === "gemini" ? "Have a CSV or a tenancy document? " : "Adding several tenancies? "}
+          <Link href="/imports" className="text-navy-700 underline underline-offset-2">
+            {mode === "anthropic" || mode === "gemini" ? "See import options" : "Import a CSV"}
+          </Link>
+        </p>
+      )}
       <form action={onboardTenancyAction} className="max-w-3xl space-y-6">
         <FormSection eyebrow="Landlord · owner / lessor">
           <Field label="Use existing contact">

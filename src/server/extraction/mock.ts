@@ -24,3 +24,13 @@ export function mockProvider(): ExtractionProvider {
     },
   };
 }
+
+/** Demo uploads may use only the repository's shipped sample files. */
+export async function matchesDemoDocument(name: string, data: Buffer): Promise<boolean> {
+  if (!/^fixture-[1-6]-[a-z0-9-]+\.pdf$/.test(name) || data.length > 128 * 1024) return false;
+  try {
+    return data.equals(await readFile(join(process.cwd(), "fixtures", "pdf", name)));
+  } catch {
+    return false;
+  }
+}

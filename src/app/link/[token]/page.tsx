@@ -308,28 +308,50 @@ export default async function ExternalLinkPage({
     const approval = await getApprovalForLink(validation.link);
     if (!approval) return <Unavailable lang={lang} />;
     const money = (n: number) => formatAed(n, valueLocale(lang));
+    const current = approval.currentAnnualRent;
+    const change = current == null ? null : Math.round((approval.annualRent - current) * 100) / 100;
     return (
       <LinkShell lang={lang}>
         <Sheet>
-          <p className="text-[13px] text-ink-muted" dir="ltr">
-            {approval.unit}
-          </p>
-          <h1 className="mt-1 font-slab text-[28px] font-semibold leading-tight">
-            <Bi pair={COPY.approvalTitle} lang={lang} arClassName={lang === "both" ? "mt-1 text-xl" : ""} />
-          </h1>
-          <p className="mt-3 text-[15px] leading-relaxed">
-            <Bi pair={COPY.approvalIntro(approval.unit)} lang={lang} arClassName="mt-1 text-ink-soft" />
-          </p>
-          <dl className="mt-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-[13px] text-ink-muted" dir="auto">{approval.unit}</p>
+              <h1 className="mt-1 font-slab text-[28px] font-semibold leading-tight">
+                <Bi pair={COPY.approvalTitle} lang={lang} arClassName={lang === "both" ? "mt-1 text-xl" : ""} />
+              </h1>
+            </div>
+            <Stamp rtl={lang === "ar"}>
+              <Bi pair={COPY.version} lang={lang} />
+              <bdi className="figure">v{approval.version}</bdi>
+            </Stamp>
+          </div>
+          <dl className="mt-5">
+            <TermRow label={COPY.approvalRequester} lang={lang}>
+              <bdi className="break-words">{approval.requester}</bdi>
+            </TermRow>
             <TermRow label={COPY.party} lang={lang}>
-              {one(approval.party === "LANDLORD" ? COPY.partyLandlord : COPY.partyTenant, lang)}
+              <Bi pair={approval.party === "LANDLORD" ? COPY.partyLandlord : COPY.partyTenant} lang={lang} />
             </TermRow>
-            <TermRow label={COPY.version} lang={lang}>
-              <span className="figure">v{approval.version}</span>
-            </TermRow>
+          </dl>
+          <dl className="rounded-md border border-rule bg-desk px-4">
+            {current != null && (
+              <div className="py-3">
+                <dt className="text-[13px] text-ink-muted"><BiLine pair={COPY.approvalRentAtOpening} lang={lang} /></dt>
+                <dd className="mt-1"><bdi className="figure">{money(current)}</bdi></dd>
+              </div>
+            )}
             <TermRow label={COPY.proposedRent} lang={lang}>
-              <span className="figure text-lg font-semibold">{money(approval.annualRent)}</span>
+              <bdi className="figure text-xl font-semibold">{money(approval.annualRent)}</bdi>
             </TermRow>
+            {change != null && (
+              <TermRow label={COPY.approvalRentChange} lang={lang}>
+                {change === 0
+                  ? <Bi pair={COPY.approvalRentSame} lang={lang} />
+                  : <bdi className="figure">{change > 0 ? "+" : "−"}{money(Math.abs(change))}</bdi>}
+              </TermRow>
+            )}
+          </dl>
+          <dl className="mt-4">
             <TermRow label={COPY.payment} lang={lang}>
               <span dir="ltr">
                 {approval.paymentSchedule}
@@ -346,15 +368,15 @@ export default async function ExternalLinkPage({
               </TermRow>
             )}
           </dl>
-          <p className="mt-1 border-t border-rule pt-3 text-[13px] leading-relaxed text-ink-soft">
-            <Bi pair={COPY.approvalAbout} lang={lang} as="span" />
-          </p>
         </Sheet>
         <section aria-labelledby="decision-heading" className="mt-7 space-y-3">
           <h2 id="decision-heading" className="font-slab text-xl font-semibold">
             <BiLine pair={COPY.yourDecision} lang={lang} />
           </h2>
-          <ApprovalForm token={token} lang={lang} />
+          <ApprovalForm token={token} lang={lang} summary={{
+            unit: approval.unit, requester: approval.requester, version: approval.version,
+            annualRent: approval.annualRent,
+          }} />
         </section>
         <Footer lang={lang} />
       </LinkShell>

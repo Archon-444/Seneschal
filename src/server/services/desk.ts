@@ -1,3 +1,4 @@
+import { renewalActionLinkText, type RenewalActionAccess } from "@/lib/renewalActionCopy";
 import type { DeadlineKind, PaymentStatus, ProofStatus, ScopeType } from "@prisma/client";
 import { type AuthzContext, hasCapability } from "../authz";
 import { daysBetween, todayInDubai } from "../calculators/dates";
@@ -31,6 +32,7 @@ export interface DeskEntry {
     currentRent: number;
     renewalDate: Date;
     approvalBlocked: boolean;
+    linkText?: string;
   };
   /** What to do (team) or what is outstanding (chasing). */
   label: string;
@@ -49,6 +51,7 @@ export interface DeskEntry {
 
 export interface DeskInput {
   today: Date;
+  renewalAccess?: RenewalActionAccess;
   pipeline: PipelineRow[];
   deadlines: {
     id: string;
@@ -88,7 +91,7 @@ export interface DeskModel {
 }
 
 /** Renewal steps taken before the notice is served: the notice gate still binds. */
-const PRE_NOTICE: RenewalNextActionCode[] = ["CAPTURE_INDEX", "VERIFY_INDEX_SOURCE", "OPEN_CASE", "SERVE_NOTICE"];
+const PRE_NOTICE: RenewalNextActionCode[] = ["CAPTURE_INDEX", "VERIFY_INDEX_SOURCE", "OPEN_CASE", "SERVE_NOTICE", "ADD_SERVICE_EVIDENCE"];
 /** Renewal steps that sit with the tenant, not with us. */
 const TENANT_HOLDS: RenewalNextActionCode[] = ["AWAIT_TENANT"];
 /** Renewal steps that need nothing from anyone. */
@@ -135,6 +138,7 @@ export function buildDesk(input: DeskInput): DeskModel {
         currentRent: row.currentRent,
         renewalDate: row.renewalDate,
         approvalBlocked: Boolean(action.approvalBlocked),
+        linkText: renewalActionLinkText(action, input.renewalAccess),
       },
       reason: action.reason,
       href: action.href,
@@ -254,7 +258,10 @@ export async function loadDesk(ctx: AuthzContext) {
       : Promise.resolve([]),
     can("clients.write") ? activationStatus(ctx) : Promise.resolve(null),
   ]);
-  const input = { today, pipeline, deadlines, proofs, payments };
+  const input = {
+    today, pipeline, deadlines, proofs, payments,
+    renewalAccess: { canWrite: can("renewals.write"), canDecide: can("renewals.decide") },
+  };
   const desk = buildDesk(input);
   const assignments = await deskAssignments(ctx, input);
   if (assignments) {

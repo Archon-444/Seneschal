@@ -57,6 +57,17 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
+      - name: Capture UX candidate visual baselines
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dot/ux-priority-workflows'
+        run: pnpm exec playwright test e2e/visual --update-snapshots=changed
+      - name: Save UX candidate baselines
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/dot/ux-priority-workflows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ux-candidate-baselines
+          path: e2e/visual/pilot-screens.spec.ts-snapshots/*-linux.png
+          if-no-files-found: error
+          retention-days: 3
       - run: pnpm test:e2e
       - name: Upload Playwright failure artifacts
         if: failure()

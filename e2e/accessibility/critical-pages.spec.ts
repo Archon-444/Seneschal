@@ -63,10 +63,12 @@ test.describe("Operator controls on narrow screens", () => {
     const data = await readManifest();
     for (const [href, name] of [
       [`/properties/${data.pendingEvidencePropertyId}`, "Open renewal case"],
-      [`/renewals/${data.readyToCompleteTenancyId}?view=terms`, "Go to current task"],
+      [`/renewals/${data.readyToCompleteTenancyId}?view=terms`, "Create successor tenancy"],
     ]) {
       await page.goto(href);
-      const header = page.locator("main header").first();
+      const header = name === "Create successor tenancy"
+        ? page.getByRole("region", { name: "Next step" })
+        : page.locator("main header").first();
       const action = header.getByRole("link", { name });
       await expect(action).toBeVisible();
       for (const width of [320, 390, 430]) {

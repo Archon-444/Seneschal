@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Chip, RecordLinkButton, Sheet, SheetHeading } from "@/components/record/kit";
 
 // First-run activation checklist, on the Desk. Rendered only while a step is
@@ -35,18 +34,10 @@ export function GettingStarted({
     },
     {
       title: "Onboard your first tenancy",
-      detail: (
-        <>
-          Scan the contract to propose landlord, tenant, property and term for your review, or{" "}
-          <Link href="/onboarding/new" className="text-ink underline underline-offset-2">
-            enter them by hand
-          </Link>
-          . Nothing is written until you confirm.
-        </>
-      ),
+      detail: "Enter the property, parties and lease dates.",
       done: hasTenancy,
-      href: "/imports",
-      cta: "Scan contract",
+      href: "/onboarding/new",
+      cta: "Add tenancy",
     },
     ...(showTeamStep
       ? [

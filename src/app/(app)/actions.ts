@@ -4,6 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ContactKind, DocumentKind, PaymentStatus, ScopeType, ServiceMethod } from "@prisma/client";
 import { requireCtx } from "@/server/auth/request";
+import { require_ } from "@/server/authz";
+import { extractionModeForWorkspace } from "@/server/config/extractionAvailability";
+import { isAllowedExternalDocument } from "@/server/extraction/validate";
 import { assertNotQuarantined } from "@/server/config/features";
 import * as clients from "@/server/services/clients";
 import * as contacts from "@/server/services/contacts";
@@ -439,24 +442,47 @@ export async function transitionPaymentAction(formData: FormData) {
   revalidatePath("/payments");
 }
 
-export async function uploadDocumentAction(formData: FormData) {
+export async function uploadDocumentWithFeedbackAction(_previous: { error?: string }, formData: FormData): Promise<{ error?: string }> {
   const ctx = await requireCtx();
-  const file = formData.get("file") as File;
+  require_(ctx, "documents.write");
+  const extract = s(formData, "extract") === "yes";
+  const mode = extract ? extractionModeForWorkspace(ctx.workspaceId) : "disabled";
+  if (extract) {
+    require_(ctx, "imports.manage");
+    if (mode === "disabled") return { error: "Document extraction isn’t available here. Enter the tenancy manually or import a CSV instead." };
+  }
+  const file = formData.get("file");
+  if (!(file instanceof File) || !file.size) return { error: "Choose a file to upload." };
+  const mime = file.type || "application/octet-stream";
+  const data = Buffer.from(await file.arrayBuffer());
+  if (extract && mode === "mock") {
+    const { matchesDemoDocument } = await import("@/server/extraction/mock");
+    if (!await matchesDemoDocument(file.name, data)) return { error: "Sample mode accepts only the supplied demo PDFs. Use manual entry or CSV import for real tenancies." };
+  }
+  if (extract && mode !== "mock" && !isAllowedExternalDocument(mime, data)) {
+    return { error: "Choose a PDF, JPEG, PNG or WebP file up to 10 MB for document extraction." };
+  }
   const doc = await documents.uploadDocument(ctx, {
     scopeType: s(formData, "scopeType") as ScopeType,
     scopeId: opt(formData, "scopeId"),
     kind: s(formData, "kind") as DocumentKind,
     fileName: file.name,
-    mime: file.type || "application/octet-stream",
-    data: Buffer.from(await file.arrayBuffer()),
+    mime,
+    data,
   });
-  const back = opt(formData, "back");
-  if (s(formData, "extract") === "yes") {
+  if (extract) {
     const job = await extraction.createExtractionJob(ctx, doc.id);
     await extraction.runExtraction(job.id);
     redirect(`/imports/review/${job.id}`);
   }
-  revalidatePath(back ?? "/vault");
+  const back = opt(formData, "back");
+  revalidatePath(back && (back === "/imports" || /^\/properties\/[a-zA-Z0-9-]+$/.test(back)) ? back : "/vault");
+  return {};
+}
+
+export async function uploadDocumentAction(formData: FormData) {
+  const result = await uploadDocumentWithFeedbackAction({}, formData);
+  if (result.error) throw new Error(result.error);
 }
 
 export async function archiveDocumentAction(formData: FormData) {

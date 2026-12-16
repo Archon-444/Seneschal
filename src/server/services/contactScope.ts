@@ -195,7 +195,7 @@ export async function contactScopedWhere(
     case "DEADLINE":
       return {
         workspaceId: ws,
-        OR: [{ propertyId: { in: ids.propertyIds } }, { tenancyId: { in: ids.tenancyIds } }],
+        OR: [{ tenancyId: null, propertyId: { in: ids.propertyIds } }, { tenancyId: { in: ids.tenancyIds } }],
       };
     case "DOCUMENT":
       return { workspaceId: ws, OR: scopeMatchClausesContact(ids) };
