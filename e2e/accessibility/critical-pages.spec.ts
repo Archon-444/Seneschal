@@ -21,6 +21,11 @@ test("operator pilot pages have no serious accessibility violations", async ({ b
     `/properties/${manifest.pendingEvidencePropertyId}?tab=payments`,
     "/evidence",
     "/proofs",
+    "/imports",
+    "/onboarding/new",
+    "/reports",
+    "/members",
+    "/members/assignments",
     "/settings",
   ]) {
     await page.goto(href);

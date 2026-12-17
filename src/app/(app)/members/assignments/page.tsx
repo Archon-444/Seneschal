@@ -1,11 +1,13 @@
 import { redirect } from "next/navigation";
 import { requireCtx } from "@/server/auth/request";
 import { listAssignmentGrid } from "@/server/services/assignments";
-import { BackLink, EmptyState, PageHeader, Td } from "@/components/ui";
+import { RecordFootnote, recordButtonClass, RecordScope, Sheet, SheetHeading, SheetNote, recordInputClass } from "@/components/record/kit";
+import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
+import { WorkspaceHeader } from "@/components/record/WorkspaceHeader";
 import { toggleAssignmentAction } from "./actions";
 
-// The people×properties assignment grid. Gated by clients.assign. Toggling a cell
-// creates/revokes a PropertyAssignment — one responsible agent per property.
+// One row per property keeps the agent and the assignment control together on phones.
+// listAssignmentGrid enforces clients.assign and returns live assignments only.
 export default async function AssignmentsPage() {
   let grid;
   try {
@@ -13,85 +15,98 @@ export default async function AssignmentsPage() {
   } catch {
     redirect("/dashboard");
   }
-  const assigned = new Set(grid.assignedKeys);
   const takenBy = new Map<string, string>();
   for (const key of grid.assignedKeys) {
     const sep = key.indexOf(":");
     takenBy.set(key.slice(sep + 1), key.slice(0, sep));
   }
-  const delegateName = new Map(grid.delegates.map((d) => [d.membershipId, d.name || d.email]));
+  const agents = new Map(grid.delegates.map((agent) => [agent.membershipId, agent]));
+  const unassigned = grid.properties.filter((property) => !takenBy.has(property.id)).length;
 
   return (
-    <>
-      <BackLink href="/members" label="Members" />
-      <PageHeader
+    <RecordScope>
+      <WorkspaceHeader
         title="Delegate assignments"
-        subtitle="One responsible agent per property. Toggle a cell to assign the book. Vacant units stay invisible to an agent until assigned. Every change is audited and takes effect on the agent's next request."
+        summary={
+          <>
+            <span className="figure">{grid.properties.length}</span> {grid.properties.length === 1 ? "property" : "properties"} ·{" "}
+            <span className="figure">{unassigned}</span> unassigned ·{" "}
+            <span className="figure">{agents.size}</span> {agents.size === 1 ? "agent" : "agents"}
+          </>
+        }
+        actions={<a className={recordButtonClass("secondary")} href="/members">Members</a>}
       />
-      {grid.delegates.length === 0 || grid.properties.length === 0 ? (
-        <EmptyState message="Add an agent and at least one property to wire assignments." />
-      ) : (
-        <div className="overflow-x-auto rounded border border-line bg-white">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-line bg-ivory-100 text-left">
-                <th className="t-th px-4 py-2.5 text-muted">Agent · Property</th>
-                {grid.properties.map((p) => (
-                  <th key={p.id} className="t-th px-3 py-2.5 text-center text-muted">
-                    <div className="font-medium text-navy-900">{p.label}</div>
-                    {p.clientName && <div className="text-[10px] font-normal normal-case tracking-normal">{p.clientName}</div>}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {grid.delegates.map((d) => (
-                <tr key={d.membershipId}>
-                  <Td>
-                    <div className="font-semibold text-navy-900">{d.name}</div>
-                    <div className="text-xs text-muted">{d.email}</div>
-                  </Td>
-                  {grid.properties.map((p) => {
-                    const isAssigned = assigned.has(`${d.membershipId}:${p.id}`);
-                    const holder = takenBy.get(p.id);
-                    const takenByOther = !!holder && holder !== d.membershipId;
-                    return (
-                      <td key={p.id} className="px-3 py-2.5 text-center">
-                        {takenByOther ? (
-                          <span
-                            className="text-[10px] text-muted"
-                            title={`Assigned to ${delegateName.get(holder) ?? "another agent"}`}
-                          >
-                            —
-                          </span>
+      <Sheet>
+        <SheetHeading>Responsible agent by property</SheetHeading>
+        {!agents.size || !grid.properties.length ? (
+          <SheetNote>
+            {!agents.size && "Invite an agent from Members. They can receive assignments after accepting. "}
+            {!grid.properties.length && "Add a property to the workspace before assigning it to an agent."}
+          </SheetNote>
+        ) : (
+          <>
+            <SheetNote>Each property has one responsible agent. Revoke the current assignment before choosing another agent.</SheetNote>
+            <ul className="mt-4 divide-y divide-rule border-t border-rule text-sm">
+              {grid.properties.map((property) => {
+                const holderId = takenBy.get(property.id);
+                const agent = holderId ? agents.get(holderId) : undefined;
+                const label = property.label || "Unnamed property";
+                return (
+                  <li key={property.id} className="grid items-center gap-3 py-4 last:pb-0 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                    <div className="min-w-0 [overflow-wrap:anywhere]">
+                      <div className="font-semibold">{label}</div>
+                      {property.clientName && <div className="text-[13px] text-ink-soft">{property.clientName}</div>}
+                    </div>
+                    {holderId && !agent ? (
+                      <span className="text-[13px] text-gap">Assigned agent unavailable</span>
+                    ) : (
+                      <form action={toggleAssignmentAction} className="flex min-w-0 flex-wrap items-center gap-3">
+                        <input type="hidden" name="propertyId" value={property.id} />
+                        <input type="hidden" name="assigned" value={agent ? "1" : "0"} />
+                        {agent ? (
+                          <>
+                            <input type="hidden" name="membershipId" value={agent.membershipId} />
+                            <div className="min-w-0 grow basis-36 [overflow-wrap:anywhere]">
+                              {agent.name}
+                              <div className="text-[13px] text-ink-soft">{agent.email}</div>
+                            </div>
+                            <RecordSubmitButton variant="secondary" pendingLabel="Revoking…">
+                              Revoke<span className="sr-only"> {agent.name}’s assignment to {label}</span>
+                            </RecordSubmitButton>
+                          </>
                         ) : (
-                          <form action={toggleAssignmentAction} className="inline">
-                            <input type="hidden" name="membershipId" value={d.membershipId} />
-                            <input type="hidden" name="propertyId" value={p.id} />
-                            <input type="hidden" name="assigned" value={isAssigned ? "1" : "0"} />
-                            <button
-                              type="submit"
-                              aria-pressed={isAssigned}
-                              aria-label={isAssigned ? "Assigned — revoke" : "Not assigned — assign"}
-                              className={`h-7 w-7 rounded border text-xs font-semibold ${
-                                isAssigned
-                                  ? "border-verde-700 bg-verde-100 text-verde-700"
-                                  : "border-line bg-ivory-100 text-muted hover:bg-ivory-100"
-                              }`}
+                          <>
+                            <select
+                              name="membershipId"
+                              aria-label={`Agent for ${label}`}
+                              required
+                              defaultValue=""
+                              className={`${recordInputClass} grow basis-36 max-sm:min-h-11`}
                             >
-                              {isAssigned ? "✓" : ""}
-                            </button>
-                          </form>
+                              <option value="" disabled>Choose agent…</option>
+                              {grid.delegates.map((delegate) => (
+                                <option key={delegate.membershipId} value={delegate.membershipId}>
+                                  {delegate.name} · {delegate.email}
+                                </option>
+                              ))}
+                            </select>
+                            <RecordSubmitButton pendingLabel="Assigning…">
+                              Assign<span className="sr-only"> to {label}</span>
+                            </RecordSubmitButton>
+                          </>
                         )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </>
+                      </form>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </Sheet>
+      <RecordFootnote>
+        Agents see only assigned properties. Every assignment change is recorded and takes effect on the agent’s next request.
+      </RecordFootnote>
+    </RecordScope>
   );
 }

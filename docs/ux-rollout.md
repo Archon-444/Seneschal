@@ -1,6 +1,6 @@
 # Seneschal UX rollout
 
-This plan describes proposed changes and how to verify them. Review each phase on desktop and phone before extending its patterns to more screens.
+Steps 1–4 are implemented on the Arch working branch for local review. The next design work is Step 5, the landlord and tenant experience. Continue device and accessibility checks throughout the rollout.
 
 ## 1. Establish the Arch visual language
 
@@ -18,17 +18,27 @@ In Renewals, default to **Next actions**. Offer **Compare rents** for reviewing 
 
 ## 3. Recover safely and simplify setup
 
-- **Proposal email.** Offer resend only after a confirmed terminal failure. Recheck `renewals.write`, property access, recipient, current open offer version and [owner sign-off policy](renewal-loop.md#workspace-approval-policy) inside the transaction. Invalidate the old link when issuing its replacement. Preserve the offer and delivery history. Show provider acceptance and confirmed delivery separately.
-- **Bulk import.** Provide a CSV template and highlight conflicts. Before rollback, show what will be archived, explain any exclusions and require confirmation. Recheck the batch before committing.
-- **Onboarding.** Guide users from client and property through parties, dates and rent to review. Offer inline client creation where allowed. Collapse unused fields when reusing records and retain entries after validation errors.
+### Recover a failed proposal email
 
-**Check** that simultaneous resend attempts queue one replacement, stale or pending sends queue none, and cancelling rollback changes nothing. Complete setup in an empty workspace and again with existing contacts without creating duplicates.
+Open **Renewals → Review failed proposal email → Terms**. Verify the address and confirm **Resend proposal**. The service checks the current proposal, recipient, failed delivery job and workspace approval policy before replacing the link. The terms keep their version. Expand **Email attempts** for the history. See [delivery and link safeguards](renewal-loop.md#failed-proposal-email).
+
+### Bulk import
+
+Download the CSV header in **Import tenancies**. Add one tenancy per line. Use ISO dates and plain numeric amounts. Put names containing commas in double quotes. Review the skipped lines and the count on **Import**. A change in the accepted rows pauses the import for another review.
+
+Open a committed batch and choose **Review rollback** to see the affected counts. Earlier records and shared contacts stay on file. A later tenancy, a reassigned document or a subsequent payment schedule can block rollback. **Cancel** leaves the batch intact. **Confirm rollback** checks the records again and preserves the evidence and audit history.
+
+### Guided setup
+
+Choose **Onboard tenancy** in Properties. Select an existing property or add one and choose or create its client. Reuse contacts, add them now or leave them for later. Review the dates, rent, notice deadline and cheque count before saving. A workspace change stops the save. All new records commit together.
+
+**Check** simultaneous resend requests, a change of tenant, a payment added after rollback review and a workspace switch during onboarding. Start in an empty workspace, then reuse the same records. The browser tests use sample records and local delivery adapters.
 
 ## 4. Align operator modules
 
-Start with Properties, Clients and Payments, then cover Evidence, Proof requests, Reports and administration. Migrate one complete screen at a time. Reuse headings, status labels, filters and return links while keeping task-specific columns.
+Properties, Clients, Payments, Evidence, Proof requests, Reports, Members, Assignments and Settings use the Arch layout. Property and client searches have return links. A payment opens the schedule for its own tenancy, including a previous contract on the same property. Archived contracts are labelled. Reports show current data when reopened.
 
-**Check** that a user can follow a payment to its property and back without losing context. Test that restricted actions remain unavailable.
+**Check** a late payment from the filtered register through to the property and back. Check the previous and latest schedules, keyboard focus after cancelling a removal, mobile category selection, print output and read-only controls. Automated examples live in `e2e/navigation` and `e2e/renewals/recovery.spec.ts`.
 
 ## 5. Tailor landlord and tenant views
 

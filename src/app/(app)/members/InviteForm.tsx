@@ -1,9 +1,10 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { inviteAction, type InviteState } from "./actions";
-import { Field, inputClass } from "@/components/ui";
+import { Callout, RecordField, recordInputClass } from "@/components/record/kit";
+import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
 import { emailForOwnerContactChoice, type InviteableSeat, type OwnerInviteContact } from "@/lib/seats";
+import { inviteAction, type InviteState } from "./actions";
 
 export function InviteForm({
   seats,
@@ -20,71 +21,36 @@ export function InviteForm({
   );
   const [email, setEmail] = useState("");
   const ownerSeat = seat === "LANDLORD";
-  const availableOwners = ownerContacts.filter((c) => !c.taken);
-  const ownerBlocked = ownerSeat && availableOwners.length === 0;
+  const ownerBlocked = ownerSeat && !ownerContacts.some((c) => !c.taken);
 
   return (
     <div className="space-y-3">
-      <form action={action} className="grid gap-3 sm:grid-cols-[1fr_12rem_auto] sm:items-end">
-        <Field label="Email" required>
-          <input
-            id="invite-email"
-            name="email"
-            type="email"
-            required
-            autoComplete="email"
-            placeholder="name@firm.example"
-            className={inputClass}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </Field>
-        <Field label="Seat" required>
-          <select
-            id="invite-seat"
-            name="role"
-            required
-            className={inputClass}
-            value={seat}
-            onChange={(e) => setSeat(e.target.value as InviteableSeat)}
-          >
-            {seats.map((s) => (
-              <option key={s.role} value={s.role}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <button
-          type="submit"
-          disabled={pending || ownerBlocked}
-          className="h-[42px] rounded bg-navy-900 px-4 text-sm font-medium text-ivory-50 hover:brightness-110 disabled:opacity-50"
-        >
-          {pending ? "Sending…" : "Send invite"}
-        </button>
-        {ownerSeat && (
-          <div className="sm:col-span-3">
-            <Field
-              label="Owner contact"
+      <form action={action}>
+        <fieldset disabled={pending} className="flex min-w-0 flex-wrap items-end gap-3">
+          <legend className="sr-only">Invitation details</legend>
+          <RecordField label="Seat" required className="max-sm:w-full">
+            <select
+              id="invite-seat"
+              name="role"
               required
-              hint={
-                ownerBlocked
-                  ? canRecordContacts
-                    ? "Record an OWNER contact on the directory first, then invite them."
-                    : "Ask staff to record the owner contact, then invite them here."
-                  : "They will see the properties recorded against this contact."
-              }
+              className={`${recordInputClass} max-sm:min-h-11`}
+              value={seat}
+              aria-describedby="invite-seat-hint"
+              onChange={(e) => setSeat(e.target.value as InviteableSeat)}
             >
+              {seats.map((s) => <option key={s.role} value={s.role}>{s.label}</option>)}
+            </select>
+          </RecordField>
+          {ownerSeat && (
+            <RecordField label="Owner contact" required className="max-w-full flex-1 basis-56">
               <select
                 id="invite-owner-contact"
                 name="subjectContactId"
-                required={ownerSeat}
-                className={inputClass}
+                required
+                className={`${recordInputClass} max-sm:min-h-11`}
                 disabled={ownerBlocked}
                 defaultValue=""
-                onChange={(e) => {
-                  setEmail(emailForOwnerContactChoice(ownerContacts, e.target.value));
-                }}
+                onChange={(e) => setEmail(emailForOwnerContactChoice(ownerContacts, e.target.value))}
               >
                 <option value="" disabled>
                   {ownerBlocked ? "No owner contact available" : "Select an owner…"}
@@ -93,33 +59,45 @@ export function InviteForm({
                   <option key={c.id} value={c.id} disabled={c.taken}>
                     {c.name}
                     {c.email ? ` · ${c.email}` : ""}
-                    {c.taken ? " · already seated" : ""}
+                    {c.taken ? " · seated or invited" : ""}
                   </option>
                 ))}
               </select>
-            </Field>
-          </div>
-        )}
+            </RecordField>
+          )}
+          <RecordField label="Email" required className="grow basis-56">
+            <input
+              id="invite-email"
+              name="email"
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="name@firm.example"
+              className={`${recordInputClass} max-sm:min-h-11`}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </RecordField>
+          <RecordSubmitButton pendingLabel="Sending…" disabled={ownerBlocked}>Send invite</RecordSubmitButton>
+        </fieldset>
+        <p id="invite-seat-hint" aria-live="polite" className="mt-3 text-[13px] text-ink-soft">
+          {ownerSeat
+            ? ownerBlocked
+              ? canRecordContacts
+                ? "Add an available owner in Contacts before inviting them."
+                : "Ask staff to add an owner contact before inviting them."
+              : "The owner will see properties linked to the selected contact."
+            : seats.find((s) => s.role === seat)?.hint}
+        </p>
       </form>
-      <ul className="space-y-1 text-xs text-muted">
-        {seats.map((s) => (
-          <li key={s.role}>
-            <span className="font-medium text-navy-700">{s.label}.</span> {s.hint}
-          </li>
-        ))}
-      </ul>
       {state?.ok && (
-        <div className="text-sm">
-          <p className="text-verde-700">Invite created. Share this one-time link — it is shown once:</p>
-          <code className="mt-1 block break-all rounded border border-line bg-ivory-100 p-2 text-xs text-navy-900">
-            {state.url}
-          </code>
-        </div>
+        <Callout tone="onfile" role="status">
+          Invite created. Copy this one-time link now and share it privately with the invitee.
+          <code className="mt-2 block select-all break-all text-xs text-ink">{state.url}</code>
+        </Callout>
       )}
       {state && !state.ok && (
-        <p className="text-sm text-claret-700" role="alert">
-          {state.error}
-        </p>
+        <p className="text-sm text-gap" role="alert">{state.error}</p>
       )}
     </div>
   );

@@ -631,7 +631,7 @@ export async function generateReportAction(formData: FormData) {
   const ctx = await requireCtx();
   const clientId = s(formData, "clientPrincipalId");
   const { report } = await reports.generateClientReport(ctx, clientId);
-  redirect(`/reports/${report.id}`);
+  return `/reports/${report.id}`;
 }
 
 /** ⌘K palette lookup — read-only; scoping lives in globalSearch's services. */

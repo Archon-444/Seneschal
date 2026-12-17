@@ -1,7 +1,11 @@
 import { redirect } from "next/navigation";
 import { requireCtx } from "@/server/auth/request";
+import { formatDubaiDate } from "@/server/calculators/dates";
 import { listMembers } from "@/server/services/members";
-import { DubaiDate, FormSection, LinkButton, PageHeader, Table, Td } from "@/components/ui";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { RecordFootnote, recordButtonClass, RecordScope, Sheet, SheetHeading, SheetNote } from "@/components/record/kit";
+import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
+import { WorkspaceHeader } from "@/components/record/WorkspaceHeader";
 import { InviteForm } from "./InviteForm";
 import {
   grantOrgAdminAction,
@@ -10,8 +14,9 @@ import {
   revokeOrgAdminAction,
 } from "./actions";
 
-// In-org member management (F-Admin §4.1, §7). Gated by members.read at the handler; the nav
-// entry is cosmetic. An office admin sees this; a data role's route fails closed in listMembers.
+const removeClass = "min-h-11 rounded-md px-2 text-sm font-medium text-gap hover:bg-gap-tint sm:min-h-9";
+
+// listMembers enforces members.read, including for office administrators without portfolio access.
 export default async function MembersPage() {
   let data;
   try {
@@ -21,98 +26,96 @@ export default async function MembersPage() {
   }
 
   return (
-    <>
-      <PageHeader
+    <RecordScope>
+      <WorkspaceHeader
         title="Members & access"
-        subtitle={
-          data.workspaceType === "FIDUCIARY"
-            ? "Who can act in this workspace. Invitees sign in with the invited email before accepting. An owner seat is bound to an OWNER contact. Workspace admin is invited during provisioning, not from here."
-            : "Who can act in this workspace. Invitees sign in with the invited email before accepting. Workspace admin is invited during provisioning, not from here."
+        summary={
+          <>
+            <span className="figure">{data.members.length}</span> {data.members.length === 1 ? "member" : "members"} ·{" "}
+            <span className="figure">{data.invites.length}</span> pending {data.invites.length === 1 ? "invite" : "invites"}
+          </>
         }
-        actions={
-          <LinkButton href="/members/assignments" variant="secondary">
-            Assignments
-          </LinkButton>
-        }
+        actions={<a className={recordButtonClass("secondary")} href="/members/assignments">Assignments</a>}
       />
 
-      <FormSection title="Invite someone" className="mb-6">
+      <Sheet>
+        <SheetHeading>Invite someone</SheetHeading>
+        <SheetNote className="mb-4">Invitees sign in with the invited email address before accepting.</SheetNote>
         <InviteForm
           seats={data.seats}
           ownerContacts={data.ownerContacts}
           canRecordContacts={data.canRecordContacts}
         />
-      </FormSection>
+      </Sheet>
 
-      <Table stack headers={["Name", "Email", "Seat", ""]}>
-        {data.members.map((m) => (
-          <tr key={m.membershipId}>
-            <Td label="Name">
-              {m.name}
-              {m.isSelf && <span className="ml-2 text-xs text-muted">(you)</span>}
-            </Td>
-            <Td label="Email" className="text-xs">
-              {m.email}
-            </Td>
-            <Td label="Seat">{m.seatLabel}</Td>
-            <Td>
+      <Sheet className="mt-5">
+        <SheetHeading>Members</SheetHeading>
+        <ul className="divide-y divide-rule text-sm">
+          {data.members.map((m) => (
+            <li key={m.membershipId} className="grid items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)_17rem]">
+              <div className="min-w-0 [overflow-wrap:anywhere]">
+                <span className="font-semibold">{m.name}</span>
+                {m.isSelf && <span className="ml-2 text-[13px] text-ink-soft">(you)</span>}
+                <div className="text-[13px] text-ink-soft">{m.email}</div>
+              </div>
+              <span><span className="sr-only">Seat </span>{m.seatLabel}</span>
               {!m.isSelf && (
-                <div className="flex flex-wrap justify-end gap-1.5 text-xs">
-                  {m.role !== "ORG_ADMIN" && !m.officeAdminOverlay && (
-                    <form action={grantOrgAdminAction}>
+                <div className="flex flex-wrap gap-2 lg:justify-end">
+                  {m.role !== "ORG_ADMIN" && (
+                    <form action={m.officeAdminOverlay ? revokeOrgAdminAction : grantOrgAdminAction}>
                       <input type="hidden" name="membershipId" value={m.membershipId} />
-                      <button className="rounded border border-line px-2 py-1 text-navy-700 hover:bg-ivory-100">
-                        + Office admin
-                      </button>
+                      <RecordSubmitButton variant="secondary" pendingLabel="Saving…">
+                        {m.officeAdminOverlay ? "Revoke office admin" : "Grant office admin"}
+                        <span className="sr-only"> for {m.email}</span>
+                      </RecordSubmitButton>
                     </form>
                   )}
-                  {m.officeAdminOverlay && (
-                    <form action={revokeOrgAdminAction}>
-                      <input type="hidden" name="membershipId" value={m.membershipId} />
-                      <button className="rounded border border-line px-2 py-1 text-navy-700 hover:bg-ivory-100">
-                        − Office admin
-                      </button>
-                    </form>
-                  )}
-                  <form action={removeMemberAction}>
-                    <input type="hidden" name="membershipId" value={m.membershipId} />
-                    <button className="rounded border border-line px-2 py-1 text-claret-700 hover:bg-claret-100">
-                      Remove
-                    </button>
-                  </form>
+                  <ConfirmDialog
+                    look="record"
+                    tone="danger"
+                    trigger={<>Remove<span className="sr-only"> {m.email}</span></>}
+                    triggerClassName={removeClass}
+                    title="Remove member?"
+                    message={<span className="[overflow-wrap:anywhere]">{m.email} will lose this workspace seat.</span>}
+                    confirmLabel="Remove"
+                    action={removeMemberAction}
+                    hiddenFields={{ membershipId: m.membershipId }}
+                  />
                 </div>
               )}
-            </Td>
-          </tr>
-        ))}
-      </Table>
+            </li>
+          ))}
+        </ul>
+      </Sheet>
 
       {data.invites.length > 0 && (
-        <>
-          <h2 className="font-semibold mt-8 mb-3 text-lg text-navy-900">Pending invites</h2>
-          <Table stack headers={["Email", "Seat", "Expires", ""]}>
+        <Sheet className="mt-5">
+          <SheetHeading>Pending invites</SheetHeading>
+          <ul className="divide-y divide-rule text-sm">
             {data.invites.map((inv) => (
-              <tr key={inv.id}>
-                <Td label="Email" className="text-xs">
-                  {inv.email}
-                </Td>
-                <Td label="Seat">{inv.seatLabel}</Td>
-                <Td label="Expires">
-                  <DubaiDate value={inv.expiresAt} className="text-xs" />
-                </Td>
-                <Td>
-                  <form action={revokeInviteAction}>
-                    <input type="hidden" name="inviteId" value={inv.id} />
-                    <button className="rounded border border-line px-2 py-1 text-xs text-claret-700 hover:bg-claret-100">
-                      Revoke
-                    </button>
-                  </form>
-                </Td>
-              </tr>
+              <li key={inv.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                <div className="min-w-0 grow basis-56 [overflow-wrap:anywhere]">
+                  <span className="font-medium">{inv.email}</span>
+                  <div className="text-[13px] text-ink-soft">{inv.seatLabel}</div>
+                </div>
+                <span className="text-[13px] text-ink-soft">Expires <span className="figure">{formatDubaiDate(inv.expiresAt)}</span></span>
+                <ConfirmDialog
+                  look="record"
+                  tone="danger"
+                  trigger={<>Revoke<span className="sr-only"> invite for {inv.email}</span></>}
+                  triggerClassName={removeClass}
+                  title="Revoke invite?"
+                  message={<span className="[overflow-wrap:anywhere]">The invitation link for {inv.email} will stop working.</span>}
+                  confirmLabel="Revoke"
+                  action={revokeInviteAction}
+                  hiddenFields={{ inviteId: inv.id }}
+                />
+              </li>
             ))}
-          </Table>
-        </>
+          </ul>
+        </Sheet>
       )}
-    </>
+      <RecordFootnote>Workspace admins receive their seat during workspace setup.</RecordFootnote>
+    </RecordScope>
   );
 }

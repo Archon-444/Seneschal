@@ -60,12 +60,14 @@ export default async function PropertyDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; from?: string; q?: string; tenancyId?: string }>;
 }) {
   const { id } = await params;
   const query = await searchParams;
-  const tab: Tab = TABS.some((candidate) => candidate.value === query.tab) ? (query.tab as Tab) : "tenancy";
   const ctx = await requireCtx();
+  const canReadPayments = hasCapability(ctx, "payments.read");
+  const tabs = TABS.filter((candidate) => candidate.value !== "payments" || canReadPayments);
+  const tab: Tab = tabs.find((candidate) => candidate.value === query.tab)?.value ?? "tenancy";
   const canWriteTenancies = hasCapability(ctx, "tenancies.write");
   const canReadMoveIn = hasCapability(ctx, "movein.read");
   const canWriteMoveIn = hasCapability(ctx, "movein.write");
@@ -81,7 +83,12 @@ export default async function PropertyDetailPage({
   } catch {
     notFound();
   }
-  const tenancy = property!.tenancies.find((t) => !t.archivedAt);
+  // A payment can belong to a previous contract on this unit. Never silently
+  // show the latest schedule in place of a requested, unavailable tenancy.
+  const latest = property!.tenancies.find((t) => !t.archivedAt);
+  const requested = canReadPayments ? query.tenancyId : undefined;
+  const tenancy = requested ? property!.tenancies.find((t) => !t.archivedAt && t.id === requested) : latest;
+  if (requested && !tenancy) notFound();
   const [docs, evidence] = await Promise.all([
     listDocuments(ctx, { scopeType: "PROPERTY", scopeId: id }).then(async (propertyDocs) =>
       tenancy
@@ -113,6 +120,19 @@ export default async function PropertyDetailPage({
   const moveIn = tenancyFull ? moveIns.find((m) => m.tenancyId === tenancyFull.id) ?? null : null;
 
   const p = property!;
+  // Only allow known origins. A client return is derived from the scoped
+  // property itself, never a client ID or destination supplied in the URL.
+  const q = typeof query.q === "string" ? query.q.trim() : "";
+  const origin = query.from === "client" && p.clientPrincipalId && hasCapability(ctx, "clients.read")
+    ? { label: "Back to client", href: `/clients/${p.clientPrincipalId}`, params: "&from=client" }
+    : query.from === "problem" && canReadPayments
+    ? { label: "Back to late & bounced", href: "/payments?status=problem", params: "&from=problem" }
+    : query.from === "payments" && canReadPayments
+    ? { label: "Back to payments", href: "/payments", params: "&from=payments" }
+    : q
+    ? { label: "Back to property search", href: `/properties?q=${encodeURIComponent(q)}`, params: `&q=${encodeURIComponent(q)}` }
+    : { label: "Properties", href: "/properties", params: "" };
+  const selection = requested ? `&tenancyId=${encodeURIComponent(requested)}` : "";
   const title = [p.community, p.building, p.unitNo].filter(Boolean).join(" · ");
   const kind = `${p.propertyType ?? "property"}${p.bedrooms != null ? ` · ${p.bedrooms || "studio"}${p.bedrooms ? " BR" : ""}` : ""}`;
   const daysToEnd = tenancyFull ? daysBetween(todayInDubai(), tenancyFull.endDate) : null;
@@ -130,11 +150,19 @@ export default async function PropertyDetailPage({
   return (
     <RecordScope>
       <nav aria-label="Breadcrumb" className="mb-2 text-[13px] text-ink-muted [overflow-wrap:anywhere]">
-        <Link href="/properties" className="text-ink-soft underline underline-offset-2 hover:text-ink">
-          Properties
-        </Link>{" "}
+        <a href={origin.href} className="inline-flex min-h-11 items-center text-ink-soft underline underline-offset-2 hover:text-ink sm:min-h-0">
+          {origin.label}
+        </a>{" "}
         / {title}
       </nav>
+      {tenancy && tenancy.id !== latest?.id && (
+        <div className="mb-3">
+          <Callout tone="pending">
+            Viewing an earlier tenancy.{" "}
+            <a href={`/properties/${id}?tab=${tab}${origin.params}`} className="font-medium underline underline-offset-2">View latest tenancy</a>
+          </Callout>
+        </div>
+      )}
 
       <header className="mb-5 flex flex-wrap [overflow-wrap:anywhere] items-end justify-between gap-x-8 gap-y-4">
         <div className="min-w-0">
@@ -193,7 +221,10 @@ export default async function PropertyDetailPage({
       <FolderTabs
         label="Property file views"
         current={tab}
-        tabs={TABS.map((candidate) => ({ ...candidate, href: `/properties/${id}?tab=${candidate.value}` }))}
+        tabs={tabs.map((candidate) => ({
+          ...candidate,
+          href: `/properties/${id}?tab=${candidate.value}${origin.params}${selection}`,
+        }))}
       >
         {tab === "tenancy" && (
           <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
