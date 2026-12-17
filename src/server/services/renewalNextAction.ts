@@ -236,7 +236,7 @@ function chooseTask(input: RenewalNextActionInput): Omit<RenewalNextAction, "hre
 /** Preserve the underlying task so the Terms view can offer a new version
  * when appropriate. Only the next visible step and its destination change. */
 export function withOwnerApproval(action: RenewalNextAction, tenancyId: string, blocked: boolean): RenewalNextAction {
-  if (!blocked || !["SEND_OFFER", "REVIEW_COUNTER", "COMPLETE_RENEWAL"].includes(action.code)) return action;
+  if (!blocked || !["SEND_OFFER", "REVIEW_DELIVERY", "REVIEW_COUNTER", "COMPLETE_RENEWAL"].includes(action.code)) return action;
   return {
     ...action,
     approvalBlocked: true,

@@ -1,6 +1,9 @@
 import { Prisma, type ActorType, type NoticeStatus, type OfferParty, type OfferStatus, type RenewalStatus, type SecureLink, type ServiceMethod, type TenancyStatus } from "@prisma/client";
+import { z } from "zod";
+import { sha256Hex } from "../crypto";
+import { assertReadable } from "./contactScope";
 import { prisma } from "../db";
-import { type AuthzContext, AuthzError, assertSameWorkspace, isDelegateRole, require_, scope } from "../authz";
+import { type AuthzContext, AuthzError, assertSameWorkspace, hasCapability, isDelegateRole, require_, scope } from "../authz";
 import { recordAudit } from "../audit";
 import { recordEvidence } from "../evidence";
 import { deliveryStatus, type DeliveryStatus } from "../notify/delivery";
@@ -233,6 +236,7 @@ export interface OfferView {
   sentToTenant: boolean;
   sentToTenantAt: Date | null;
   emailStatus: DeliveryStatus | null;
+  emailAttempts: { at: Date; status: DeliveryStatus }[];
   permittedMaxSnapshot: number | null;
   indexCitation: {
     source: string | null;
@@ -284,6 +288,7 @@ export interface RenewalRisk {
     attestedAt: Date | null;
   } | null;
   offers: OfferView[];
+  deliveryReview: DeliveryReview | null;
   nextAction: RenewalNextAction;
 }
 
@@ -417,8 +422,8 @@ export async function listBenchmarks(ctx: AuthzContext) {
 }
 
 /** Secure links record issuance. Only the matching outbound message can establish email status. */
-async function offerEmailStatuses(ctx: AuthzContext, offerIds: string[]) {
-  const statuses = new Map<string, DeliveryStatus>();
+async function offerEmailHistory(ctx: AuthzContext, offerIds: string[]) {
+  const statuses = new Map<string, OfferView["emailAttempts"]>();
   if (!offerIds.length) return statuses;
   // scope-audit: only offers already resolved through getTenancy or the scoped pipeline.
   const rows = await prisma.notificationMessage.findMany({
@@ -426,11 +431,14 @@ async function offerEmailStatuses(ctx: AuthzContext, offerIds: string[]) {
       workspaceId: ctx.workspaceId, relatedType: "OFFER", relatedId: { in: offerIds },
       direction: "OUTBOUND", channel: "EMAIL", templateCode: "renewal_offer_v1",
     },
-    select: { relatedId: true, status: true, providerRef: true },
-    orderBy: { createdAt: "asc" },
+    select: { relatedId: true, status: true, providerRef: true, createdAt: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
   for (const row of rows) {
-    if (row.relatedId) statuses.set(row.relatedId, deliveryStatus(row));
+    if (!row.relatedId) continue;
+    const attempts = statuses.get(row.relatedId) ?? [];
+    attempts.push({ at: row.createdAt, status: deliveryStatus(row) });
+    statuses.set(row.relatedId, attempts);
   }
   return statuses;
 }
@@ -463,10 +471,11 @@ export async function getRenewalRisk(ctx: AuthzContext, tenancyId: string): Prom
           scopeId: { in: offers.map((offer) => offer.id) },
         },
         select: { scopeId: true, createdAt: true },
+        orderBy: { createdAt: "asc" },
       })
     : [];
   const sentOfferIds = new Set(tenantLinks.map((link) => link.scopeId));
-  const emailStatuses = await offerEmailStatuses(ctx, [...sentOfferIds]);
+  const emailStatuses = await offerEmailHistory(ctx, [...sentOfferIds]);
   const sentOfferAt = new Map(tenantLinks.map((link) => [link.scopeId, link.createdAt]));
 
   const currentNotice = renewalCase
@@ -503,7 +512,7 @@ export async function getRenewalRisk(ctx: AuthzContext, tenancyId: string): Prom
           party: latestOffer.party,
           status: latestOffer.status,
           sentToTenant: sentOfferIds.has(latestOffer.id),
-          emailStatus: emailStatuses.get(latestOffer.id),
+          emailStatus: emailStatuses.get(latestOffer.id)?.at(-1)?.status,
         }
       : null,
     hasAcceptedOffer: offers.some((offer) => offer.status === "ACCEPTED"),
@@ -556,10 +565,15 @@ export async function getRenewalRisk(ctx: AuthzContext, tenancyId: string): Prom
       createdAt: o.createdAt,
       sentToTenant: sentOfferIds.has(o.id),
       sentToTenantAt: sentOfferAt.get(o.id) ?? null,
-      emailStatus: emailStatuses.get(o.id) ?? null,
+      emailStatus: emailStatuses.get(o.id)?.at(-1)?.status ?? null,
+      emailAttempts: emailStatuses.get(o.id) ?? [],
       permittedMaxSnapshot: o.permittedMaxSnapshot != null ? Number(o.permittedMaxSnapshot) : null,
       indexCitation: normalizedOfferCitation(o.indexCitation),
     })),
+    deliveryReview: nextAction.code === "REVIEW_DELIVERY" && latestOffer && renewalCase
+      && !needsApproval.has(latestOffer.id) && hasCapability(ctx, "renewals.write") && hasCapability(ctx, "proofs.write")
+      ? await reviewFailedDelivery(prisma, ctx, tenancyId, renewalCase.id, latestOffer.id)
+      : null,
     nextAction: withOwnerApproval(nextAction, tenancyId, !!latestOffer && needsApproval.has(latestOffer.id)),
   };
 }
@@ -718,7 +732,7 @@ export async function listRenewalPipeline(
       })
     : [];
   const sentOfferIds = new Set(tenantLinks.map((link) => link.scopeId));
-  const emailStatuses = await offerEmailStatuses(ctx, [...sentOfferIds]);
+  const emailStatuses = await offerEmailHistory(ctx, [...sentOfferIds]);
 
   const needsApproval = await offersNeedingApproval(ctx, tenancies.flatMap((tenancy) => {
     const current = caseByTenancy.get(tenancy.id);
@@ -758,7 +772,7 @@ export async function listRenewalPipeline(
       caseStatus: renewalCase?.status ?? null,
       noticeStatus: notice?.status ?? null,
       currentOffer: offer
-        ? { party: offer.party, status: offer.status, sentToTenant: sentOfferIds.has(offer.id), emailStatus: emailStatuses.get(offer.id) }
+        ? { party: offer.party, status: offer.status, sentToTenant: sentOfferIds.has(offer.id), emailStatus: emailStatuses.get(offer.id)?.at(-1)?.status }
         : null,
       hasAcceptedOffer: renewalCase ? acceptedCaseIds.has(renewalCase.id) : false,
       renewedTenancyId: renewalCase?.renewedTenancyId ?? null,
@@ -1046,8 +1060,76 @@ export async function acceptOffer(ctx: AuthzContext, offerId: string) {
 
 // ── Tenant secure-response link (no login; token-authenticated)
 
-/** Issue a secure link to the tenant and email the proposal. */
+type RetrySelection = { messageId: string; email: string };
+type DeliveryReview = ({ ready: true; linkId: string } & RetrySelection) | { ready: false; reason: string };
+
+// The same eligibility checks power Terms and run again after locking the case.
+// A failure shown on a message alone does not prove the worker has stopped.
+async function reviewFailedDelivery(
+  db: Prisma.TransactionClient, ctx: AuthzContext, tenancyId: string, caseId: string, offerId: string,
+): Promise<DeliveryReview> {
+  const workspaceId = ctx.workspaceId;
+  const tenancy = await db.tenancy.findFirst({
+    where: { id: tenancyId, workspaceId, archivedAt: null, property: { archivedAt: null, workspaceId } },
+    include: { property: true },
+  });
+  await assertReadable(ctx, { kind: "tenancy", row: tenancy });
+  if (!tenancy?.tenantContactId) return { ready: false, reason: "Review the tenancy with a manager. No tenant contact is on file." };
+  const current = await db.renewalCase.findFirst({
+    where: {
+      id: caseId, workspaceId, tenancyId, propertyId: tenancy.propertyId, archivedAt: null,
+      currentOfferId: offerId, status: "NEGOTIATING", decidedOfferId: null, renewedTenancyId: null,
+    },
+    select: { id: true },
+  });
+  const latest = await db.offer.findFirst({
+    where: { workspaceId, renewalCaseId: caseId, tenancyId },
+    orderBy: { version: "desc" }, select: { id: true, status: true, party: true },
+  });
+  if (!current || latest?.id !== offerId || latest.party !== "LANDLORD" || latest.status !== "SENT") {
+    return { ready: false, reason: "This proposal is no longer open. Review the latest terms." };
+  }
+  const attempts = await db.notificationMessage.findMany({
+    where: {
+      workspaceId, relatedType: "OFFER", relatedId: offerId, templateCode: "renewal_offer_v1",
+      direction: "OUTBOUND", channel: "EMAIL",
+    },
+    select: { id: true, status: true, toContactId: true },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
+  const failed = attempts[0];
+  if (!failed || attempts.some((row) => row.status !== "FAILED") || !await db.outbox.findFirst({
+    where: { topic: "notification.send", idempotencyKey: `notification.send:${failed.id}`, status: "failed" },
+    select: { id: true },
+  })) return { ready: false, reason: "A final failure could not be confirmed. Check the email status again before following up." };
+
+  const links = await db.secureLink.findMany({
+    where: { workspaceId, scopeType: "OFFER", scopeId: offerId, purpose: "TENANT_OFFER", revokedAt: null },
+    select: { id: true, contactId: true, useCount: true },
+  });
+  if (links.length !== 1 || links[0].useCount || links[0].contactId !== tenancy.tenantContactId || failed.toContactId !== tenancy.tenantContactId) {
+    return { ready: false, reason: "The tenant or link history needs review. Check for a tenant response with a manager before following up." };
+  }
+  const tenant = await db.contact.findFirst({
+    where: { id: tenancy.tenantContactId, workspaceId, kind: "TENANT", archivedAt: null },
+    select: { email: true },
+  });
+  if (!tenant?.email || !z.email().safeParse(tenant.email).success) {
+    return { ready: false, reason: "A valid email is missing. Verify the tenant’s contact details with a manager." };
+  }
+  return { ready: true, linkId: links[0].id, messageId: failed.id, email: tenant.email };
+}
+
 export async function sendOfferToTenant(ctx: AuthzContext, offerId: string) {
+  return (await queueOffer(ctx, offerId, null)).link;
+}
+
+export async function resendFailedOffer(ctx: AuthzContext, offerId: string, selection: RetrySelection) {
+  if (!selection?.messageId || !selection.email) throw new AuthzError("Review the failed email first.", 422);
+  return (await queueOffer(ctx, offerId, selection)).tenancyId;
+}
+
+async function queueOffer(ctx: AuthzContext, offerId: string, retry: RetrySelection | null) {
   require_(ctx, "renewals.write");
   const offer = await prisma.offer.findUnique({ where: { id: offerId } });
   assertSameWorkspace(ctx, offer);
@@ -1064,11 +1146,36 @@ export async function sendOfferToTenant(ctx: AuthzContext, offerId: string) {
       data: { status: "SENT" },
     });
     if (!claim.count) throw new AuthzError("Only an open landlord proposal can be sent.", 409);
-    const existing = await tx.secureLink.findFirst({
+    let expectedRecipientHash: string | undefined;
+    if (retry) {
+      require_(ctx, "renewals.write");
+      require_(ctx, "proofs.write");
+      // Hold the tenant and property assignment stable until the replacement is queued.
+      await tx.$queryRaw`SELECT t.id FROM "Tenancy" t JOIN "Property" p ON t."propertyId" = p.id
+        JOIN "Contact" c ON c.id = t."tenantContactId" AND c."workspaceId" = t."workspaceId"
+        WHERE t.id = ${tenancy.id} AND t."workspaceId" = ${ctx.workspaceId} FOR SHARE OF t, p, c`;
+      const review = await reviewFailedDelivery(tx, ctx, tenancy.id, offer!.renewalCaseId!, offerId);
+      if (!review.ready) throw new AuthzError(review.reason, 409);
+      if (review.messageId !== retry.messageId || review.email !== retry.email) {
+        throw new AuthzError("The email details changed. Refresh Terms and check the recipient again.", 409);
+      }
+      expectedRecipientHash = sha256Hex(review.email);
+      const revoked = await tx.secureLink.updateMany({
+        where: {
+          id: review.linkId, workspaceId: ctx.workspaceId, contactId: tenancy.tenantContactId,
+          scopeId: offerId, scopeType: "OFFER", purpose: "TENANT_OFFER", revokedAt: null, useCount: 0,
+        },
+        data: { revokedAt: new Date() },
+      });
+      if (revoked.count !== 1) throw new AuthzError("The link changed. Refresh Terms to review the tenant response.", 409);
+      await recordAudit({
+        workspaceId: ctx.workspaceId, actorType: ctx.isStaff ? "STAFF" : "USER", actorId: ctx.userId,
+        onBehalfOfId: ctx.onBehalfOfId, verb: "securelink.revoke", objectType: "SecureLink", objectId: review.linkId,
+      }, tx);
+    } else if (await tx.secureLink.findFirst({
       where: { workspaceId: ctx.workspaceId, scopeType: "OFFER", scopeId: offerId, purpose: "TENANT_OFFER" },
       select: { id: true },
-    });
-    if (existing) throw new AuthzError("This proposal already has a tenant link. Check its email status.", 409);
+    })) throw new AuthzError("This proposal already has a tenant link. Check its email status.", 409);
 
     const link = await createSecureLink(ctx, {
       purpose: "TENANT_OFFER",
@@ -1083,6 +1190,7 @@ export async function sendOfferToTenant(ctx: AuthzContext, offerId: string) {
       channel: "EMAIL",
       templateCode: "renewal_offer_v1",
       toContactId: tenancy!.tenantContactId ?? undefined,
+      expectedRecipientHash,
       subject: `Renewal proposal — ${unit || "your tenancy"}`,
       body: `Your landlord has shared a renewal proposal of AED ${Number(offer!.annualRent).toLocaleString("en-AE")}/yr. View it and respond (accept, counter, or ask a question): ${link.url}`,
       relatedType: "OFFER",
@@ -1093,11 +1201,11 @@ export async function sendOfferToTenant(ctx: AuthzContext, offerId: string) {
       actorType: ctx.isStaff ? "STAFF" : "USER",
       actorId: ctx.userId,
       onBehalfOfId: ctx.onBehalfOfId,
-      verb: "renewal.send_offer",
+      verb: retry ? "renewal.resend_offer" : "renewal.send_offer",
       objectType: "Offer",
       objectId: offerId,
     }, tx);
-    return link;
+    return { link, tenancyId: tenancy.id };
   });
 }
 
@@ -1139,14 +1247,21 @@ interface OfferIndexCitation {
 
 /** Public — render data for a tenant-offer secure link. No AuthzContext. */
 export async function getOfferForLink(link: SecureLink): Promise<TenantOfferView | null> {
-  if (link.purpose !== "TENANT_OFFER") return null;
-  const offer = await prisma.offer.findUnique({ where: { id: link.scopeId } });
+  if (link.purpose !== "TENANT_OFFER" || link.scopeType !== "OFFER" || link.revokedAt) return null;
+  // scope-audit: reload the public token in its own workspace in case a replacement revoked it.
+  if (!await prisma.secureLink.findFirst({
+    where: {
+      id: link.id, workspaceId: link.workspaceId, scopeId: link.scopeId, purpose: "TENANT_OFFER",
+      scopeType: "OFFER", contactId: link.contactId, revokedAt: null, expiresAt: { gt: new Date() },
+    }, select: { id: true },
+  })) return null;
+  const offer = await prisma.offer.findUnique({ where: { id: link.scopeId, workspaceId: link.workspaceId } });
   // Do not render response controls for a stale, withdrawn, or already-decided
   // proposal. The guarded write remains authoritative, while the public page
   // now fails calm and closed before asking the tenant to act.
   if (!offer || !offer.tenancyId || !["SENT", "COUNTERED"].includes(offer.status)) return null;
   const tenancy = await prisma.tenancy.findUnique({
-    where: { id: offer.tenancyId },
+    where: { id: offer.tenancyId, workspaceId: link.workspaceId, archivedAt: null, tenantContactId: link.contactId },
     include: { property: true },
   });
   if (!tenancy) return null;
@@ -1207,6 +1322,26 @@ async function applyTenantOfferResponse(
   const viaLink = source.viaSecureLinkId != null;
   const actor = { actorType: source.actorType, actorId: source.actorId ?? null };
 
+  // Take the same locks in the same order as a resend. An old link must
+  // neither follow a reassigned tenancy nor race a replacement link.
+  async function claimResponse(tx: Prisma.TransactionClient) {
+    await lockRenewalCase(tx, workspaceId, renewalCaseId);
+    if (!source.viaSecureLinkId) return;
+    // scope-audit: bind the live public token to the same tenant and offer.
+    // Null-safe equality also preserves older links with no assigned tenant.
+    const [recipient] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT t.id FROM "Tenancy" t JOIN "SecureLink" l
+        ON l."workspaceId" = t."workspaceId" AND l."contactId" IS NOT DISTINCT FROM t."tenantContactId"
+      WHERE t.id = ${tenancyId} AND t."workspaceId" = ${workspaceId} AND t."archivedAt" IS NULL
+        AND l.id = ${source.viaSecureLinkId} AND l."scopeId" = ${offer.id}
+        AND l."scopeType" = 'OFFER' AND l.purpose = 'TENANT_OFFER'
+      FOR NO KEY UPDATE OF t
+    `;
+    if (!recipient || !(await consumeLinkUse(source.viaSecureLinkId, tx)).consumed) {
+      throw new AuthzError("This link is no longer available", 410);
+    }
+  }
+
   if (input.action === "COUNTER") {
     if (!(input.annualRent && input.annualRent > 0) || !input.paymentSchedule) {
       throw new AuthzError("A counter needs a rent and a payment schedule", 422);
@@ -1214,7 +1349,7 @@ async function applyTenantOfferResponse(
     const annualRent = input.annualRent;
     const paymentSchedule = input.paymentSchedule;
     await prisma.$transaction(async (tx) => {
-      await lockRenewalCase(tx, workspaceId, renewalCaseId);
+      await claimResponse(tx);
       // Only the still-current landlord proposal can be countered.
       const current = await tx.renewalCase.findFirst({
         where: { id: renewalCaseId, workspaceId, status: "NEGOTIATING", currentOfferId: offer.id },
@@ -1273,7 +1408,7 @@ async function applyTenantOfferResponse(
     // unify this with acceptOffer behind one guarded transitions writer.
     try {
       await prisma.$transaction(async (tx) => {
-        await lockRenewalCase(tx, workspaceId, renewalCaseId);
+        await claimResponse(tx);
         const claim = await tx.offer.updateMany({
           where: { id: offer.id, workspaceId, status: { in: ["SENT", "COUNTERED"] } },
           data: { status: "ACCEPTED" },
@@ -1325,15 +1460,18 @@ async function applyTenantOfferResponse(
     return;
   } else {
     // ASK — log the tenant's question against the case record.
-    await recordEvidence({
-      workspaceId,
-      type: "TENANT_ACKNOWLEDGED",
-      ...actor,
-      scopeType: "OFFER",
-      scopeId: offer.id,
-      tenancyId,
-      propertyId,
-      payload: { question: input.note ?? "", viaLink },
+    await prisma.$transaction(async (tx) => {
+      await claimResponse(tx);
+      await recordEvidence({
+        workspaceId,
+        type: "TENANT_ACKNOWLEDGED",
+        ...actor,
+        scopeType: "OFFER",
+        scopeId: offer.id,
+        tenancyId,
+        propertyId,
+        payload: { question: input.note ?? "", viaLink },
+      }, tx);
     });
   }
   await evaluateRenewalRisk(renewalCaseId);
@@ -1342,12 +1480,9 @@ async function applyTenantOfferResponse(
 /** Public — record a tenant's response to an offer via secure link. No AuthzContext. */
 export async function respondToOfferViaLink(link: SecureLink, input: TenantResponseInput) {
   if (link.purpose !== "TENANT_OFFER") throw new AuthzError("Wrong link purpose", 400);
-  const offer = await prisma.offer.findUnique({ where: { id: link.scopeId } });
+  const offer = await prisma.offer.findUnique({ where: { id: link.scopeId, workspaceId: link.workspaceId } });
   if (!offer) throw new AuthzError("Offer not found", 404);
-  // H4: consume-first; a lost race short-circuits before the response is applied,
-  // so a capped offer link can't record two tenant responses.
-  const { consumed } = await consumeLinkUse(link.id);
-  if (!consumed) throw new AuthzError("This link is no longer available", 410);
+  // The shared writer consumes this token in the response transaction.
   await applyTenantOfferResponse(offer, input, { actorType: "TENANT_LINK", viaSecureLinkId: link.id });
   return { ok: true as const };
 }

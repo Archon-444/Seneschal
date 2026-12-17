@@ -1,4 +1,5 @@
 import type { Channel, NotificationCategory, Prisma, ScopeType } from "@prisma/client";
+import { sha256Hex } from "../crypto";
 import { prisma } from "../db";
 import { enqueue, PermanentOutboxError } from "../outbox";
 import { whatsappConfigured } from "./whatsapp";
@@ -19,6 +20,8 @@ export interface NotifyInput {
   toUserId?: string;
   toContactId?: string;
   toAddress?: string; // resolved email/phone; stored on the outbox payload only
+  /** Refuse delivery if a reviewed contact address changes before dispatch. */
+  expectedRecipientHash?: string;
   /** Upgrade to this channel at delivery if gated checks pass; else stay `channel`. */
   preferChannel?: Channel;
   relatedType?: ScopeType;
@@ -72,6 +75,7 @@ async function createMessage(input: NotifyInput, db: Prisma.TransactionClient) {
         messageId: message.id,
         toAddress: input.toAddress ?? null,
         preferChannel: input.preferChannel ?? null,
+        ...(input.expectedRecipientHash ? { expectedRecipientHash: input.expectedRecipientHash } : {}),
         // The live body travels ONLY on the outbox payload for sensitive sends (deliverNotification
         // reads it instead of the redacted bodyRef). dispatchPending strips it on the terminal flip,
         // so the secret persists nowhere once the send is done or permanently dead.
@@ -125,6 +129,20 @@ export async function deliverNotification(
     ? await prisma.contact.findUnique({ where: { id: message.toContactId } })
     : null;
   const email = (payload.toAddress as string | null) ?? user?.email ?? contact?.email ?? null;
+  if (payload.expectedRecipientHash && message.templateCode === "renewal_offer_v1") {
+    if (!email || !contact || contact.archivedAt || contact.workspaceId !== message.workspaceId ||
+        sha256Hex(email) !== payload.expectedRecipientHash || !message.relatedId) {
+      throw new PermanentOutboxError("Reviewed proposal recipient changed");
+    }
+    const offer = await prisma.offer.findFirst({
+      where: { id: message.relatedId, workspaceId: message.workspaceId, status: "SENT", party: "LANDLORD" },
+      select: { tenancyId: true },
+    });
+    if (!offer?.tenancyId || !await prisma.tenancy.findFirst({
+      where: { id: offer.tenancyId, workspaceId: message.workspaceId, tenantContactId: contact.id, archivedAt: null },
+      select: { id: true },
+    })) throw new PermanentOutboxError("Reviewed proposal tenancy changed");
+  }
   const phone = user?.phone ?? contact?.phone ?? null;
 
   // Channel resolution. A message reaches WhatsApp only when it is explicitly

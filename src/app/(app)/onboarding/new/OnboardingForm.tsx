@@ -1,0 +1,304 @@
+"use client";
+
+import { unstable_rethrow } from "next/navigation";
+import { useEffect, useRef, useState, useSyncExternalStore, useTransition, type FormEvent, type InputHTMLAttributes } from "react";
+import { RecordButton, RecordField, recordInputClass, Sheet, SheetNote } from "@/components/record/kit";
+import { formatAed } from "@/lib/money";
+import { formatDubaiDate, noticeGate } from "@/server/calculators/dates";
+import { onboardTenancyAction } from "../../actions";
+
+type Option = { id: string; label: string };
+type Options = {
+  workspaceId: string;
+  requiresClient: boolean;
+  properties: (Option & { clientId: string | null; lastEndDate: string | null })[];
+  clients: Option[];
+  landlords: Option[];
+  tenants: Option[];
+};
+
+const steps = ["Property", "People", "Contract", "Review"];
+const titles = ["Property and client", "Landlord and tenant", "Dates and rent", "Review tenancy"];
+const inputClass = recordInputClass + " max-sm:h-11";
+const grid = "grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2";
+const disclosure = "cursor-pointer py-3 text-sm font-medium text-ink";
+const subscribeToHydration = () => () => {};
+
+function Entry({ label, ...input }: InputHTMLAttributes<HTMLInputElement> & { label: string }) {
+  return (
+    <RecordField label={label} required={input.required}>
+      <input {...input} className={inputClass} />
+    </RecordField>
+  );
+}
+
+function Choices({ options }: { options: Option[] }) {
+  return options.map(({ id, label }) => <option key={id} value={id}>{label}</option>);
+}
+
+// Keep draft values mounted when the selection changes. Disabled fieldsets
+// exclude the unused branch from both browser validation and FormData.
+function PropertyFields({ properties, clients, requiresClient }: Options) {
+  const [propertyId, setProperty] = useState(properties.length ? "" : "new");
+  const [clientId, setClient] = useState(requiresClient && !clients.length ? "new" : "");
+  const property = properties.find((p) => p.id === propertyId);
+  return (
+    <>
+      <RecordField label="Property" required>
+        <select className={inputClass} name={propertyId === "new" ? undefined : "propertyId"}
+          value={propertyId} onChange={(event) => setProperty(event.target.value)} required>
+          {properties.length > 0 && <option value="">Choose a property</option>}
+          <option value="new">Add a new property</option>
+          <Choices options={properties} />
+        </select>
+      </RecordField>
+      {property && (
+        <div className="mt-4 space-y-1 border-l-2 border-gold-500 pl-3 text-sm [overflow-wrap:anywhere]">
+          <p>{clients.find((c) => c.id === property.clientId)?.label ?? "No active client"}</p>
+          <SheetNote>{property.lastEndDate ? <>Latest tenancy end date · <span className="figure">{property.lastEndDate}</span></> : "No tenancy on file"}</SheetNote>
+        </div>
+      )}
+      <fieldset hidden={propertyId !== "new"} disabled={propertyId !== "new"} className="mt-4 min-w-0">
+        <legend className="sr-only">New property</legend>
+        <div className={grid}>
+          <RecordField label="Client" required={requiresClient}>
+            <select className={inputClass} name={clientId === "new" ? undefined : "pr_clientPrincipalId"}
+              value={clientId} onChange={(event) => setClient(event.target.value)} required={requiresClient}>
+              <option value="">{requiresClient ? "Choose a client" : "No client"}</option>
+              <option value="new">Add a new client</option>
+              <Choices options={clients} />
+            </select>
+          </RecordField>
+          <fieldset hidden={clientId !== "new"} disabled={clientId !== "new"} className="min-w-0">
+            <Entry label="New client name" name="newClientName" required pattern=".*\S.*" />
+          </fieldset>
+          <Entry label="Community or location" name="pr_community" required pattern=".*\S.*" />
+          <Entry label="Building" name="pr_building" />
+          <Entry label="Unit number" name="pr_unitNo" />
+        </div>
+        <details className="mt-4 border-t border-rule">
+          <summary className={disclosure}>Property details and reference numbers</summary>
+          <div className={grid}>
+            <RecordField label="Usage">
+              <select name="pr_usage" className={inputClass}>
+                <option value="">Choose usage</option>
+                <option>Residential</option>
+                <option>Commercial</option>
+                <option>Industrial</option>
+              </select>
+            </RecordField>
+            <Entry label="Property type" name="pr_propertyType" />
+            <Entry label="Bedrooms" name="pr_bedrooms" type="number" min="0" />
+            <Entry label="Area (m²)" name="pr_sizeSqm" type="number" min="0" step="0.01" max="99999999.99" />
+            <Entry label="Plot number" name="pr_plotNo" />
+            <Entry label="Makani number" name="pr_makaniNo" />
+            <Entry label="DEWA premises number" name="pr_dewaPremiseNo" />
+          </div>
+        </details>
+      </fieldset>
+    </>
+  );
+}
+
+function PartyFields({ party, options }: { party: "Landlord" | "Tenant"; options: Option[] }) {
+  const [selected, setSelected] = useState("");
+  const prefix = party === "Landlord" ? "ll_" : "tn_";
+  const role = party.toLowerCase();
+  return (
+    <div className="mt-4">
+      <RecordField label={party}>
+        <select name={selected === "new" ? undefined : role + "ContactId"} className={inputClass}
+          value={selected} onChange={(event) => setSelected(event.target.value)}>
+          <option value="">Add later</option>
+          <option value="new">Add a new {role}</option>
+          <Choices options={options} />
+        </select>
+      </RecordField>
+      <fieldset hidden={selected !== "new"} disabled={selected !== "new"} className="mt-4 min-w-0">
+        <legend className="sr-only">New {role}</legend>
+        <div className={grid}>
+          <Entry label={party + " name"} name={prefix + "name"} required pattern=".*\S.*" />
+          <Entry label="Emirates ID" name={prefix + "emiratesId"} />
+          <Entry label="Email" name={prefix + "email"} type="email" />
+          <Entry label="Phone" name={prefix + "phone"} type="tel" />
+        </div>
+        <details className="mt-2">
+          <summary className={disclosure}>{party} nationality and company details</summary>
+          <div className={grid}>
+            <Entry label="Nationality" name={prefix + "nationality"} />
+            <Entry label="Company" name={prefix + "company"} />
+            <Entry label="Licence number" name={prefix + "licenseNo"} />
+            <Entry label="Licensing authority" name={prefix + "licensingAuthority"} />
+          </div>
+        </details>
+      </fieldset>
+    </div>
+  );
+}
+
+function ContractFields() {
+  return (
+    <>
+      <div className={grid}>
+        <Entry label="Start date" name="startDate" type="date" required max="9999-12-31" />
+        <Entry label="End date" name="endDate" type="date" required max="9999-12-31" />
+        <Entry label="Annual rent (AED)" name="annualRent" type="number" min="0.01" max="9999999999.99" step="0.01" required />
+        <Entry label="Notice period (days)" name="noticePeriodDays" type="number" min="1" defaultValue="90" required />
+        <Entry label="Ejari number" name="ejariNo" />
+        <Entry label="Security deposit (AED)" name="depositAmount" type="number" min="0" max="9999999999.99" step="0.01" />
+        <Entry label="Payment terms" name="paymentTermsNote" />
+        <Entry label="Number of cheques" name="chequeCount" type="number" min="0" max="12" />
+      </div>
+      <SheetNote className="mt-3">
+        Leave the count blank for no schedule, or enter up to 12 cheques to split the annual rent evenly across the term.
+      </SheetNote>
+    </>
+  );
+}
+
+function Review({ data, options }: { data: FormData; options: Options }) {
+  const value = (key: string) => String(data.get(key) ?? "").trim();
+  const property = options.properties.find((p) => p.id === value("propertyId"));
+  const client = options.clients.find((c) => c.id === (property?.clientId ?? value("pr_clientPrincipalId")));
+  const start = new Date(value("startDate"));
+  const end = new Date(value("endDate"));
+  const days = Number(value("noticePeriodDays"));
+  const rows = [
+    ["Property", property?.label ?? [value("pr_community"), value("pr_building"), value("pr_unitNo"), "New property"].filter(Boolean).join(" · ")],
+    ["Client", client?.label ?? (value("newClientName") ? value("newClientName") + " · New client" : "No active client")],
+    ["Landlord", options.landlords.find((l) => l.id === value("landlordContactId"))?.label ?? (value("ll_name") ? value("ll_name") + " · New contact" : "Add later")],
+    ["Tenant", options.tenants.find((t) => t.id === value("tenantContactId"))?.label ?? (value("tn_name") ? value("tn_name") + " · New contact" : "Add later")],
+    ["Contract dates", formatDubaiDate(start) + " – " + formatDubaiDate(end), "figure"],
+    ["Notice deadline", formatDubaiDate(noticeGate(end, days).date) + " · " + days + " days", "figure"],
+    ["Annual rent", formatAed(value("annualRent")), "figure"],
+    ["Security deposit", value("depositAmount") && formatAed(value("depositAmount")), "figure"],
+    ["Cheques", Number(value("chequeCount")) ? value("chequeCount") + " across the term" : "No schedule"],
+    ["Payment terms", value("paymentTermsNote")],
+    ["Ejari number", value("ejariNo")],
+  ];
+  return (
+    <>
+      <dl className="divide-y divide-rule text-sm">
+        {rows.map(([label, detail, style]) => detail && (
+          <div key={label} className="grid gap-1 py-2.5 sm:grid-cols-[10rem_1fr]">
+            <dt className="text-ink-soft">{label}</dt>
+            <dd className={"min-w-0 font-medium [overflow-wrap:anywhere] " + (style ?? "")}>{detail}</dd>
+          </div>
+        ))}
+      </dl>
+      <SheetNote className="mt-3">Choose a previous step above to make changes. Saving creates the tenancy and all new records together.</SheetNote>
+    </>
+  );
+}
+
+export function OnboardingForm(options: Options) {
+  const [step, setStep] = useState(0);
+  const [review, setReview] = useState<FormData>();
+  const [error, setError] = useState("");
+  const [saving, startTransition] = useTransition();
+  const [saved, setSaved] = useState(false);
+  const pending = saving || saved;
+  const ready = useSyncExternalStore(subscribeToHydration, () => true, () => false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previous = useRef(step);
+  useEffect(() => {
+    if (previous.current !== step) heading.current?.focus();
+    previous.current = step;
+  }, [step]);
+
+  function goTo(next: number) {
+    setError("");
+    setStep(next);
+  }
+
+  function advance(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !ready) return;
+    if (step === 3 && review) {
+      setError("");
+      startTransition(async () => {
+        try {
+          const result = await onboardTenancyAction(review);
+          if (result.path !== undefined) {
+            setSaved(true);
+            window.location.replace(result.path);
+            return;
+          }
+          setError(result.error);
+        } catch (err) {
+          unstable_rethrow(err);
+          setError("Couldn’t confirm the save. Check the property file before trying again.");
+        }
+      });
+      return;
+    }
+    const form = event.currentTarget;
+    const invalid = form.querySelector<HTMLInputElement>("fieldset[data-step]:not([hidden]) :is(input,select):invalid");
+    if (invalid) {
+      const details = invalid.closest("details");
+      if (details) details.open = true;
+      invalid.reportValidity();
+      return;
+    }
+    if (step === 2) {
+      const data = new FormData(form);
+      const end = new Date(String(data.get("endDate")));
+      if (!(end > new Date(String(data.get("startDate"))))) {
+        setError("Enter an end date after the start date.");
+        return;
+      }
+      const days = Number(data.get("noticePeriodDays"));
+      if (!Number.isInteger(days) || days <= 0 || !Number.isFinite(noticeGate(end, days).date.getTime())) {
+        setError("Enter a valid notice period in whole days.");
+        return;
+      }
+      setReview(data);
+    }
+    goTo(step + 1);
+  }
+
+  return (
+    <Sheet label="Tenancy setup">
+      <form method="post" noValidate onSubmit={advance} onChange={() => setError("")}>
+        <input type="hidden" name="workspaceId" value={options.workspaceId} />
+        <fieldset disabled={!ready || pending} className="min-w-0">
+          <legend className="sr-only">Tenancy details</legend>
+          <ol aria-label="Setup progress" className="mb-5 grid grid-cols-4 border-b border-rule text-center text-xs sm:text-sm">
+            {steps.map((label, index) => (
+              <li key={label} aria-current={step === index ? "step" : undefined}
+                className={index === step ? "border-b-[3px] border-gold-500 font-semibold" : "text-ink-soft"}>
+                {index < step ? (
+                  <button type="button" className="min-h-11 w-full text-ink underline underline-offset-4" onClick={() => goTo(index)}>
+                    <span className="sr-only">Edit </span>{label}
+                  </button>
+                ) : <span className="inline-flex min-h-11 items-center">{label}</span>}
+              </li>
+            ))}
+          </ol>
+          <h2 ref={heading} tabIndex={-1} className="mb-4 scroll-mt-24 font-slab text-xl font-semibold">
+            <span className="sr-only">Step {step + 1} of 4. </span>{titles[step]}
+          </h2>
+          <fieldset data-step hidden={step !== 0} className="min-w-0">
+            <PropertyFields {...options} />
+          </fieldset>
+          <fieldset data-step hidden={step !== 1} className="min-w-0">
+            <SheetNote>Reuse contacts on file, add new ones or leave either for later.</SheetNote>
+            <PartyFields party="Landlord" options={options.landlords} />
+            <PartyFields party="Tenant" options={options.tenants} />
+          </fieldset>
+          <fieldset data-step hidden={step !== 2} className="min-w-0">
+            <ContractFields />
+          </fieldset>
+          {step === 3 && review && <Review data={review} options={options} />}
+          {error && <p role="alert" className="mt-4 text-sm font-medium text-gap">{error}</p>}
+          <div className="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-rule pt-4">
+            {step > 0 && <RecordButton variant="secondary" className="mr-auto" onClick={() => goTo(step - 1)}>Back</RecordButton>}
+            <RecordButton type="submit">
+              {pending ? "Creating…" : step === 3 ? "Create tenancy" : step === 2 ? "Review tenancy" : "Continue"}
+            </RecordButton>
+          </div>
+        </fieldset>
+      </form>
+    </Sheet>
+  );
+}

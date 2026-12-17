@@ -45,7 +45,8 @@ import {
   sendOfferToTenantAction,
   serveNoticeAction,
 } from "../../actions";
-import { RenewalForm } from "./RenewalForm";
+import { ResendProposalForm } from "./ResendProposalForm";
+import { RecordActionForm } from "@/components/record/RecordActionForm";
 import { RequestOwnerApprovalForm } from "./RequestOwnerApprovalForm";
 
 // The renewal case, in the Record look (CLAUDE.md, screen order step 2): the
@@ -326,10 +327,10 @@ function ActiveTask({
       );
     case "OPEN_CASE":
       return canWrite ? (
-        <RenewalForm save={openRenewalCaseAction}>
+        <RecordActionForm save={openRenewalCaseAction}>
           <input type="hidden" name="tenancyId" value={tenancyId} />
           <RecordSubmitButton pendingLabel="Saving…">Open renewal case</RecordSubmitButton>
-        </RenewalForm>
+        </RecordActionForm>
       ) : (
         <ReadOnlyNote>An authorized renewal operator opens the case. You can continue to review the source and dates.</ReadOnlyNote>
       );
@@ -366,7 +367,7 @@ function CaptureIndexForm({ tenancyId, currentRent }: { tenancyId: string; curre
         Current rent <Figure amount={currentRent} />/yr. An official DLD/RERA source requires a source reference; otherwise
         the figure remains a provisional concierge estimate.
       </SheetNote>
-      <RenewalForm save={captureIndexAction} className="grid gap-4 sm:grid-cols-2">
+      <RecordActionForm save={captureIndexAction} className="grid gap-4 sm:grid-cols-2">
         <input type="hidden" name="tenancyId" value={tenancyId} />
         <RecordField label="Index average market rent (AED/yr)">
           <input name="marketRentAvg" type="number" min="1" step="1" required className={recordInputClass} placeholder="e.g. 96000" />
@@ -390,7 +391,7 @@ function CaptureIndexForm({ tenancyId, currentRent }: { tenancyId: string; curre
         <div className="sm:col-span-2">
           <RecordSubmitButton pendingLabel="Saving…">Save index figure</RecordSubmitButton>
         </div>
-      </RenewalForm>
+      </RecordActionForm>
     </div>
   );
 }
@@ -425,7 +426,7 @@ function NoticeService({
               Service is recorded but remains awaiting proof. The case has not advanced to served.
             </Callout>
           )}
-          <RenewalForm save={pending ? confirmNoticeServiceAction : serveNoticeAction} className="space-y-4">
+          <RecordActionForm save={pending ? confirmNoticeServiceAction : serveNoticeAction} className="space-y-4">
             <input type="hidden" name="renewalCaseId" value={renewalCaseId} />
             <input type="hidden" name="tenancyId" value={tenancyId} />
             {pending && <input type="hidden" name="noticeId" value={notice!.id} />}
@@ -461,7 +462,7 @@ function NoticeService({
                 {pending ? "Proof is required to move the notice to served." : "Without proof, service remains recorded but awaiting evidence."}
               </span>
             </div>
-          </RenewalForm>
+          </RecordActionForm>
         </>
       ) : (
         <ReadOnlyNote>Notice service and proof are recorded by a decision-authorized fiduciary or manager.</ReadOnlyNote>
@@ -573,18 +574,18 @@ function TermsView({
           />
         )}
         {latestOffer && canAccept && latestOffer.status === "COUNTERED" && (
-          <RenewalForm save={acceptOfferAction}>
+          <RecordActionForm save={acceptOfferAction}>
             <input type="hidden" name="offerId" value={latestOffer.id} />
             <input type="hidden" name="tenancyId" value={tenancyId} />
             <RecordSubmitButton pendingLabel="Saving…" variant="secondary">Accept counter</RecordSubmitButton>
-          </RenewalForm>
+          </RecordActionForm>
         )}
         {latestOffer && canSend && latestOffer.party === "LANDLORD" && latestOffer.status === "SENT" && !latestOffer.sentToTenant && (
-          <RenewalForm save={sendOfferToTenantAction}>
+          <RecordActionForm save={sendOfferToTenantAction}>
             <input type="hidden" name="offerId" value={latestOffer.id} />
             <input type="hidden" name="tenancyId" value={tenancyId} />
             <RecordSubmitButton pendingLabel="Queuing…">Send to tenant</RecordSubmitButton>
-          </RenewalForm>
+          </RecordActionForm>
         )}
       </section>
 
@@ -592,7 +593,7 @@ function TermsView({
         <section className="border-t border-rule pt-6">
           <SheetHeading>{risk.nextAction.code === "REVIEW_COUNTER" ? "Respond to tenant counter" : "Prepare renewal terms"}</SheetHeading>
           <SheetNote className="mb-4">Saving creates a permanent version and replaces the previous open proposal.</SheetNote>
-          <RenewalForm save={proposeOfferAction} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <RecordActionForm save={proposeOfferAction} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <input type="hidden" name="renewalCaseId" value={risk.renewalCase.id} />
             <input type="hidden" name="tenancyId" value={tenancyId} />
             <RecordField label="Party">
@@ -613,14 +614,21 @@ function TermsView({
             <div className="sm:col-span-2 xl:col-span-4">
               <RecordSubmitButton pendingLabel="Saving…">Add terms version</RecordSubmitButton>
             </div>
-          </RenewalForm>
+          </RecordActionForm>
         </section>
       ) : !canWrite && risk.nextAction.code === "PREPARE_TERMS" ? (
         <ReadOnlyNote>Renewal terms are prepared by an authorized renewal operator. You can review every persisted version above.</ReadOnlyNote>
       ) : null}
 
-      {risk.nextAction.code === "REVIEW_DELIVERY" && (
-        <Callout tone="gap" title="Proposal email failed" role="status">{risk.nextAction.reason}</Callout>
+      {risk.nextAction.code === "REVIEW_DELIVERY" && latestOffer && (
+        <Callout tone="gap" title="Proposal email failed">
+          {blocked ? "Owner approval is required before resending these terms."
+            : !canWrite || !risk.deliveryReview ? "Ask an authorized renewal operator to review this email."
+            : risk.deliveryReview.ready ? (
+              <ResendProposalForm key={risk.deliveryReview.messageId} offerId={latestOffer.id} version={latestOffer.version}
+                messageId={risk.deliveryReview.messageId} email={risk.deliveryReview.email} />
+            ) : risk.deliveryReview.reason}
+        </Callout>
       )}
       {risk.nextAction.code === "AWAIT_TENANT" && (
         <Callout tone="pending" title="Awaiting tenant response" role="status">
@@ -677,6 +685,20 @@ function TermsView({
                         <>Recorded <span className="figure">{formatDubaiDateTime(offer.createdAt)}</span></>
                       )}
                     </div>
+                    {offer.emailAttempts.length > 1 && (
+                      <details className="mt-1 text-xs">
+                        <summary className="cursor-pointer py-2 font-semibold underline underline-offset-2">
+                          Email attempts ({offer.emailAttempts.length})
+                        </summary>
+                        <ol className="space-y-1">
+                          {offer.emailAttempts.map((attempt, index) => (
+                            <li key={index}>
+                              <span className="figure">{formatDubaiDateTime(attempt.at)}</span> · {deliveryLabel[attempt.status]}
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    )}
                   </RecordCell>
                   <RecordCell className="text-[12.5px]">
                     {offer.permittedMaxSnapshot != null ? (
@@ -756,7 +778,7 @@ function CompleteRenewalForm({
           {!chequeCount && acceptedOffer.paymentMethod && <> · {acceptedOffer.paymentMethod}</>}
         </div>
       </div>
-      <RenewalForm save={mintRenewedTenancyAction} className="space-y-4">
+      <RecordActionForm save={mintRenewedTenancyAction} className="space-y-4">
         <input type="hidden" name="renewalCaseId" value={risk.renewalCase!.id} />
         <input type="hidden" name="tenancyId" value={tenancyId} />
         <input type="hidden" name="acceptedOfferId" value={acceptedOffer.id} />
@@ -784,7 +806,7 @@ function CompleteRenewalForm({
             Creates the next tenancy from these accepted terms and records the renewal receipt.
           </span>
         </div>
-      </RenewalForm>
+      </RecordActionForm>
     </section>
   );
 }

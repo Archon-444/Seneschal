@@ -1,88 +1,79 @@
+import { RecordActionForm } from "@/components/record/RecordActionForm";
 import Link from "next/link";
 import { extractionModeForWorkspace } from "@/server/config/extractionAvailability";
 import { hasCapability } from "@/server/authz";
 import { requireCtx } from "@/server/auth/request";
-import { listImportBatches } from "@/server/services/imports";
+import { CSV_COLUMNS, listImportBatches } from "@/server/services/imports";
 import { listExtractionJobs } from "@/server/services/extraction";
-import { formatDubaiDate } from "@/server/calculators/dates";
-import { Badge, Button, Card, EmptyState, Field, PageHeader, Table, Td } from "@/components/ui";
+import { formatDubaiDateTime } from "@/server/calculators/dates";
+import { Callout, Chip, RecordLinkButton, RecordScope, Sheet, SheetHeading, SheetNote, recordButtonClass } from "@/components/record/kit";
+import { WorkspaceHeader } from "@/components/record/WorkspaceHeader";
+import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
 import { importCsvAction } from "../actions";
 import { UploadForm } from "../properties/[id]/UploadForm";
+import { BatchStatus, rowCount } from "./BatchStatus";
 
-export default async function ImportsPage() {
+export default async function ImportsPage({ searchParams }: { searchParams: Promise<{ issue?: string }> }) {
   const ctx = await requireCtx();
-  const [batches, jobs] = await Promise.all([listImportBatches(ctx), listExtractionJobs(ctx)]);
+  const [batches, jobs, { issue }] = await Promise.all([listImportBatches(ctx), listExtractionJobs(ctx), searchParams]);
   const mode = hasCapability(ctx, "documents.write") ? extractionModeForWorkspace(ctx.workspaceId) : "disabled";
   const reviewable = jobs.filter((j) => j.status === "EXTRACTED" || j.status === "REVIEWING");
 
   return (
-    <>
-      <PageHeader
+    <RecordScope>
+      <WorkspaceHeader
         title="Import tenancies"
-        subtitle="Enter one tenancy manually, or bring in several from a CSV."
+        summary="Review your spreadsheet before adding tenancies to the register."
+        actions={<RecordLinkButton href="/onboarding/new">Add tenancy</RecordLinkButton>}
       />
+      <div className="space-y-4">
+        <Sheet label="CSV import">
+          <SheetHeading meta={
+            <a
+              download="seneschal-tenancies.csv"
+              href={`data:text/csv;charset=utf-8,${encodeURIComponent(CSV_COLUMNS.join(",") + "\r\n")}`}
+              className={recordButtonClass("secondary")}
+            >
+              Download CSV template
+            </a>
+          }>CSV import</SheetHeading>
+          <SheetNote>
+            Enter one tenancy per row. Include the community, start date, end date and annual rent in AED.
+            Use <span className="figure">YYYY-MM-DD</span> for dates and omit thousands separators.
+          </SheetNote>
+          <details className="mb-3 text-[13px] text-ink-soft">
+            <summary className="cursor-pointer py-3 font-medium text-ink">View column names</summary>
+            <div className="flex flex-wrap gap-1.5 pb-2">
+              {CSV_COLUMNS.map((column) => (
+                <code key={column} className="figure rounded-sm border border-rule bg-desk px-1.5 py-0.5 text-xs">{column}</code>
+              ))}
+            </div>
+          </details>
+          {issue === "empty" && (
+            <Callout role="status" tone="gap">Choose a CSV with a header and at least one tenancy. No batch was created.</Callout>
+          )}
+          <RecordActionForm replace={false} save={importCsvAction} className="flex flex-wrap items-end gap-3 border-t border-rule pt-4">
+            <label className="flex min-w-0 max-w-full flex-[1_1_15rem] flex-col gap-1 text-[13px] font-medium">
+              CSV file
+              <input type="file" name="file" accept=".csv,text/csv" required
+                className="block min-h-11 w-full min-w-0 max-w-full text-sm font-normal text-ink-soft file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-md file:border file:border-sheet-line file:bg-white file:px-3 file:text-ink sm:min-h-9 sm:file:min-h-9" />
+            </label>
+            <RecordSubmitButton pendingLabel="Reading CSV…">Upload CSV</RecordSubmitButton>
+          </RecordActionForm>
+        </Sheet>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card className="min-w-0">
-          <h2 className="mb-3 text-[15px] font-semibold text-navy-900">Add a tenancy manually</h2>
-          <p className="mb-3 text-sm text-navy-700">
-            Enter the property, parties and lease dates.
-          </p>
-          <Link href="/onboarding/new" className="inline-flex min-h-10 items-center font-semibold text-navy-900 underline underline-offset-4">
-            Add tenancy
-          </Link>
-        </Card>
-        <Card className="min-w-0">
-          <h2 className="mb-3 text-[15px] font-semibold text-navy-900">CSV import</h2>
-          <p className="mb-2 text-xs text-navy-500">
-            Export spreadsheets as CSV with these exact column names. You can review each row before saving.
-          </p>
-          <div className="mb-3 flex flex-wrap gap-1">
-            {[
-              "community",
-              "building",
-              "unitNo",
-              "ejariNo",
-              "startDate",
-              "endDate",
-              "annualRent",
-              "depositAmount",
-              "noticePeriodDays",
-              "tenantName",
-              "landlordName",
-              "propertyType",
-              "bedrooms",
-            ].map((col) => (
-              <code
-                key={col}
-                className="figure rounded border border-line bg-ivory-100 px-1.5 py-0.5 text-[11px] text-navy-700"
-              >
-                {col}
-              </code>
-            ))}
-          </div>
-          <form action={importCsvAction} className="flex flex-wrap items-end gap-3 [&>label]:min-w-0 [&>label]:max-w-full [&>label]:flex-[1_1_15rem]">
-            <Field label="CSV file">
-              <input type="file" name="file" accept=".csv" required className="block w-full min-w-0 max-w-full text-sm" />
-            </Field>
-            <Button type="submit" variant="secondary">Upload CSV</Button>
-          </form>
-        </Card>
-      </div>
-
-      {mode === "disabled" ? (
-        <p className="mt-4 text-sm text-navy-700">Document extraction isn’t available here. Use manual entry or CSV import.</p>
-      ) : (
-        <div className="mt-6">
-          <Card className="min-w-0">
-            <h2 className="mb-3 text-[15px] font-semibold text-navy-900">
+        {mode === "disabled" ? (
+          <SheetNote>Document extraction is unavailable here. Use manual entry or CSV import.</SheetNote>
+        ) : (
+          <Sheet className="min-w-0">
+            <SheetHeading>
               {mode === "mock" ? "Try extraction with a sample document" : "Extract fields from a document"}
-            </h2>
-            <p className="mb-3 text-sm text-navy-700">
+            </SheetHeading>
+            <SheetNote className="mb-3">
               {mode === "mock"
                 ? "Sample mode replays recorded results from demo fixtures. Don’t upload real contracts here."
                 : "Upload a tenancy contract or Ejari certificate and review the suggested fields before confirming."}
-            </p>
+            </SheetNote>
             <UploadForm
               scopeType="WORKSPACE"
               scopeId={ctx.workspaceId}
@@ -91,50 +82,54 @@ export default async function ImportsPage() {
               extractLimitMb={mode === "mock" ? undefined : 10}
               defaultKind="TENANCY_CONTRACT"
             />
-          </Card>
-        </div>
-      )}
+          </Sheet>
+        )}
 
-      {reviewable.length > 0 && (
-        <>
-          <h2 className="font-semibold mt-8 mb-3 text-xl text-navy-900">Awaiting review</h2>
-          <Table headers={["Created", "Model", "Status", ""]}>
-            {reviewable.map((j) => (
-              <tr key={j.id}>
-                <Td className="figure">{formatDubaiDate(j.createdAt)}</Td>
-                <Td className="text-xs">{j.model ?? "—"}</Td>
-                <Td><Badge value={j.status} /></Td>
-                <Td>
-                  <Link href={`/imports/review/${j.id}`} className="text-sm text-navy-500 underline-offset-2 hover:underline">
-                    Review fields →
-                  </Link>
-                </Td>
-              </tr>
-            ))}
-          </Table>
-        </>
-      )}
+        {reviewable.length > 0 && (
+          <Sheet>
+            <SheetHeading>Documents awaiting review</SheetHeading>
+            <ul className="divide-y divide-rule border-t border-rule">
+              {reviewable.map((job) => (
+                <li key={job.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                  <div className="min-w-0 [overflow-wrap:anywhere]">
+                    <div className="figure">{formatDubaiDateTime(job.createdAt)}</div>
+                    <div className="mt-1 text-[13px] text-ink-soft">{job.model} · {job.status === "EXTRACTED" ? "Extracted" : "In review"}</div>
+                  </div>
+                  <RecordLinkButton href={`/imports/review/${job.id}`}>Review fields</RecordLinkButton>
+                </li>
+              ))}
+            </ul>
+          </Sheet>
+        )}
 
-      <h2 className="font-semibold mt-8 mb-3 text-xl text-navy-900">Batches</h2>
-      {batches.length === 0 ? (
-        <EmptyState message="No import batches yet." />
-      ) : (
-        <Table headers={["Created", "Source", "Rows", "Status", ""]}>
-          {batches.map((b) => (
-            <tr key={b.id}>
-              <Td className="figure">{formatDubaiDate(b.createdAt)}</Td>
-              <Td>{b.source}</Td>
-              <Td className="figure">{b.rows.length}</Td>
-              <Td><Badge value={b.status} /></Td>
-              <Td>
-                <Link href={`/imports/${b.id}`} className="text-sm text-navy-500 underline-offset-2 hover:underline">
-                  Open →
-                </Link>
-              </Td>
-            </tr>
-          ))}
-        </Table>
-      )}
-    </>
+        <Sheet>
+          <SheetHeading>Batches</SheetHeading>
+          {batches.length === 0 ? (
+            <SheetNote>No import batches yet. Upload a CSV to review your first batch.</SheetNote>
+          ) : (
+            <ul className="divide-y divide-rule border-t border-rule">
+              {batches.map((batch) => {
+                const conflicts = batch.rows.filter((row) => row.status === "CONFLICT" || row.status === "REJECTED").length;
+                return (
+                  <li key={batch.id}>
+                    <Link prefetch={false} href={`/imports/${batch.id}`} className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 py-4 text-sm hover:bg-desk/60">
+                      <div>
+                        <span className="font-semibold">{batch.source === "EXCEL" ? "CSV" : "Document"}</span> · {rowCount(batch.rows.length)}
+                        <div className="figure mt-1 text-[13px] text-ink-soft">{formatDubaiDateTime(batch.createdAt)}</div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                        {conflicts > 0 && <Chip tone="gap"><span className="figure">{conflicts}</span>{conflicts === 1 ? "conflict" : "conflicts"}</Chip>}
+                        <BatchStatus status={batch.status} />
+                        <span className="font-medium underline underline-offset-4">Open</span>
+                      </div>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Sheet>
+      </div>
+    </RecordScope>
   );
 }

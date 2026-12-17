@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ContactKind, DocumentKind, PaymentStatus, ScopeType, ServiceMethod } from "@prisma/client";
 import { requireCtx } from "@/server/auth/request";
-import { require_ } from "@/server/authz";
+import { AuthzError, require_ } from "@/server/authz";
 import { extractionModeForWorkspace } from "@/server/config/extractionAvailability";
 import { isAllowedExternalDocument } from "@/server/extraction/validate";
 import { assertNotQuarantined } from "@/server/config/features";
@@ -322,6 +322,20 @@ export async function sendOfferToTenantAction(formData: FormData) {
   return renewalReceiptPath(s(formData, "tenancyId"), "terms", "SEND_TERMS");
 }
 
+export async function resendFailedOfferAction(formData: FormData) {
+  const ctx = await requireCtx();
+  if (s(formData, "checked") !== "on") return { error: "Check the tenant email address first." };
+  try {
+    const tenancyId = await renewals.resendFailedOffer(ctx, s(formData, "offerId"), {
+      messageId: s(formData, "messageId"), email: s(formData, "email"),
+    });
+    return { path: renewalReceiptPath(tenancyId, "terms", "SEND_TERMS") };
+  } catch (error) {
+    return { error: error instanceof AuthzError && error.status === 409
+      ? error.message : "Could not confirm the replacement. Review the latest email status before trying again." };
+  }
+}
+
 export async function captureBenchmarkAction(formData: FormData) {
   const ctx = await requireCtx();
   await renewals.captureBenchmark(ctx, {
@@ -351,6 +365,10 @@ export async function revokeMessagingConsentAction(formData: FormData) {
 /** Combined Ejari onboarding: landlord + tenant + asset + tenancy in one submit. */
 export async function onboardTenancyAction(formData: FormData) {
   const ctx = await requireCtx();
+  // A new client and property have no existing IDs to detect a workspace switch.
+  if (s(formData, "workspaceId") !== ctx.workspaceId) {
+    return { error: "Your active workspace changed. Nothing was saved. Switch back to the original workspace before trying again." };
+  }
 
   const party = (prefix: string): PartyInput | undefined => {
     const name = opt(formData, `${prefix}_name`);
@@ -372,6 +390,7 @@ export async function onboardTenancyAction(formData: FormData) {
     ? undefined
     : {
         clientPrincipalId: opt(formData, "pr_clientPrincipalId"),
+        newClientName: opt(formData, "newClientName"),
         community: s(formData, "pr_community"),
         building: opt(formData, "pr_building"),
         unitNo: opt(formData, "pr_unitNo"),
@@ -384,23 +403,30 @@ export async function onboardTenancyAction(formData: FormData) {
         sizeSqm: num(formData, "pr_sizeSqm"),
       };
 
-  const result = await onboardTenancy(ctx, {
-    landlordContactId: opt(formData, "landlordContactId"),
-    newLandlord: party("ll"),
-    tenantContactId: opt(formData, "tenantContactId"),
-    newTenant: party("tn"),
-    propertyId,
-    newProperty,
-    ejariNo: opt(formData, "ejariNo"),
-    startDate: new Date(s(formData, "startDate")),
-    endDate: new Date(s(formData, "endDate")),
-    annualRent: num(formData, "annualRent") ?? 0,
-    depositAmount: num(formData, "depositAmount"),
-    noticePeriodDays: num(formData, "noticePeriodDays"),
-    paymentTermsNote: opt(formData, "paymentTermsNote"),
-    chequeCount: num(formData, "chequeCount"),
-  });
-  redirect(`/properties/${result.propertyId}`);
+  let result;
+  try {
+    result = await onboardTenancy(ctx, {
+      landlordContactId: opt(formData, "landlordContactId"),
+      newLandlord: party("ll"),
+      tenantContactId: opt(formData, "tenantContactId"),
+      newTenant: party("tn"),
+      propertyId,
+      newProperty,
+      ejariNo: opt(formData, "ejariNo"),
+      startDate: new Date(s(formData, "startDate")),
+      endDate: new Date(s(formData, "endDate")),
+      annualRent: num(formData, "annualRent") ?? 0,
+      depositAmount: num(formData, "depositAmount"),
+      noticePeriodDays: num(formData, "noticePeriodDays"),
+      paymentTermsNote: opt(formData, "paymentTermsNote"),
+      chequeCount: num(formData, "chequeCount"),
+    });
+  } catch (error) {
+    if (!(error instanceof AuthzError)) throw error;
+    if (error.status === 409 || error.status === 422) return { error: error.message };
+    return { error: "A selected record is no longer available or your access has changed. Check your selections." };
+  }
+  return { path: `/properties/${result.propertyId}` };
 }
 
 export async function createTenancyAction(formData: FormData) {
@@ -442,7 +468,7 @@ export async function transitionPaymentAction(formData: FormData) {
   revalidatePath("/payments");
 }
 
-export async function uploadDocumentWithFeedbackAction(_previous: { error?: string }, formData: FormData): Promise<{ error?: string }> {
+export async function uploadDocumentWithFeedbackAction(_previous: { error?: string }, formData: FormData): Promise<{ error?: string; path?: string }> {
   const ctx = await requireCtx();
   require_(ctx, "documents.write");
   const extract = s(formData, "extract") === "yes";
@@ -473,7 +499,7 @@ export async function uploadDocumentWithFeedbackAction(_previous: { error?: stri
   if (extract) {
     const job = await extraction.createExtractionJob(ctx, doc.id);
     await extraction.runExtraction(job.id);
-    redirect(`/imports/review/${job.id}`);
+    return { path: `/imports/review/${job.id}` };
   }
   const back = opt(formData, "back");
   revalidatePath(back && (back === "/imports" || /^\/properties\/[a-zA-Z0-9-]+$/.test(back)) ? back : "/vault");
@@ -483,6 +509,7 @@ export async function uploadDocumentWithFeedbackAction(_previous: { error?: stri
 export async function uploadDocumentAction(formData: FormData) {
   const result = await uploadDocumentWithFeedbackAction({}, formData);
   if (result.error) throw new Error(result.error);
+  if (result.path) redirect(result.path);
 }
 
 export async function archiveDocumentAction(formData: FormData) {
@@ -545,30 +572,38 @@ export async function revokeLinkAction(formData: FormData) {
 
 export async function importCsvAction(formData: FormData) {
   const ctx = await requireCtx();
-  const file = formData.get("file") as File;
-  const csv = Buffer.from(await file.arrayBuffer()).toString("utf8");
-  const parsed = imports.parseCsvRows(csv);
+  require_(ctx, "imports.manage");
+  const file = formData.get("file");
+  if (!file || typeof file === "string") return "/imports?issue=empty";
+  const parsed = imports.parseCsvRows(await file.text());
+  if (!parsed.length) return "/imports?issue=empty";
   const batch = await imports.createImportBatch(ctx, "EXCEL");
-  await imports.addImportRows(
-    ctx,
-    batch.id,
-    parsed.filter((r) => r.mapped).map((r) => ({ raw: r.raw, mapped: r.mapped! })),
-  );
-  redirect(`/imports/${batch.id}`);
+  await imports.addImportRows(ctx, batch.id, parsed);
+  return `/imports/${batch.id}`;
 }
 
 export async function commitBatchAction(formData: FormData) {
   const ctx = await requireCtx();
   const id = s(formData, "id");
-  await imports.commitImportBatch(ctx, id);
-  revalidatePath(`/imports/${id}`);
+  try {
+    await imports.commitImportBatch(ctx, id, s(formData, "reviewKey"));
+  } catch (error) {
+    if (!(error instanceof AuthzError) || ![409, 422].includes(error.status)) throw error;
+    return `/imports/${encodeURIComponent(id)}?issue=changed`;
+  }
+  return `/imports/${id}`;
 }
 
 export async function rollbackBatchAction(formData: FormData) {
   const ctx = await requireCtx();
   const id = s(formData, "id");
-  await imports.rollbackImportBatch(ctx, id);
-  revalidatePath(`/imports/${id}`);
+  try {
+    await imports.rollbackImportBatch(ctx, id, s(formData, "reviewKey"));
+  } catch (error) {
+    if (!(error instanceof AuthzError) || ![409, 422].includes(error.status)) throw error;
+    return `/imports/${encodeURIComponent(id)}?review=rollback&issue=changed`;
+  }
+  return `/imports/${id}`;
 }
 
 export async function commitExtractionAction(formData: FormData) {

@@ -239,7 +239,8 @@ export async function getRenewalWorkspace(ctx: AuthzContext, tenancyId: string) 
   }
   const linkedOffer = [...risk.offers].reverse().find((offer) => offer.sentToTenantAt);
   if (!receipts.SEND_TERMS && linkedOffer?.sentToTenantAt) {
-    receipts.SEND_TERMS = { label: `Offer v${linkedOffer.version} · tenant link created`, at: linkedOffer.sentToTenantAt };
+    const action = linkedOffer.emailAttempts.length > 1 ? "replacement link created" : "tenant link created";
+    receipts.SEND_TERMS = { label: `Offer v${linkedOffer.version} · ${action}`, at: linkedOffer.sentToTenantAt };
   }
 
   const successorId = risk.renewalCase?.renewedTenancyId ?? null;

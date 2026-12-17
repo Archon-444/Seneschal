@@ -53,7 +53,7 @@ portfolio-wide proof request. A tenant or proof contact can owe a response
 while a different person coordinates follow-up. Decision rights still come
 from the relevant capability. Only renewal decision-makers and scoped managing
 agents see follow-up assignments. Assignment changes use the existing
-assignment grid at `/members/assignments` and require `clients.assign`.
+assignment list at `/members/assignments` and require `clients.assign`.
 
 In optional workspaces, an authorised operator can proceed even after a rejection. Decision-makers can
 see the latest request for the current version in Terms. The intended recipient
@@ -68,6 +68,23 @@ A date left open is outside that sign-off. Earlier links for offers with
 explicit dates need reissuing because the old snapshot omitted dates.
 A change of terms or owner makes the old receipt inapplicable. Reissuing
 cancels the previous link. Prior decisions remain in the evidence record.
+
+## Failed proposal email
+
+Use **Terms → Resend proposal** after checking the tenant address. This requires
+renewal and link write access, a current open landlord proposal, an unused
+unrevoked link for the same tenant, and a valid email on that contact. The
+last outbound proposal message and its delivery job must both have failed.
+Leave a queued message to the worker. Provider acceptance and confirmed
+delivery have separate status labels.
+
+Under the renewal case lock, the service verifies the version, recipient and
+current owner approval policy. It revokes the old link, creates a replacement,
+queues one message and records the audits in one transaction. Earlier attempts
+stay in the terms history. A repeat submission for the old failure cannot
+create another replacement. If the reviewed address changes before dispatch,
+the worker stops the send. A reassigned tenant cannot use the previous
+recipient’s link. As with any bearer link, the intended recipient can forward it.
 
 ## Workspace approval policy
 
@@ -84,7 +101,7 @@ the administrator, workspace, timestamp and direction in the audit log.
 | Action | When sign-off is required |
 | --- | --- |
 | Open an assessment, record notice service or draft terms | Existing capability and case checks continue to apply. |
-| Send an offer, accept a counter or create the successor tenancy | The latest request must be approved for this version, owner and recorded terms. |
+| Send or resend an offer, accept a counter or create the successor tenancy | The latest request must be approved for this version, owner and recorded terms. |
 | Respond to an offer already sent | The tenant may still respond. Staff need current sign-off to complete the renewal. |
 
 The Desk and renewal queue direct decision-makers to **Review owner sign-off**

@@ -46,34 +46,45 @@ export function contactReferrers(): ContactReferrer[] {
   return out;
 }
 
-type CountDelegate = { count(args: { where: Record<string, unknown> }): Promise<number> };
+type ReferenceDelegate = {
+  findMany(args: {
+    where: Record<string, unknown>;
+    select: Record<string, boolean>;
+  }): Promise<Record<string, string | null>[]>;
+};
 
 /**
- * The models that still hold a live reference to this contact, as schema model
- * names. Empty means the contact is unreferenced and may be archived.
- *
- * scope-audit: every query is workspace-filtered on the caller's workspaceId;
- * the delegate is resolved by name off the same client the caller passes in.
+ * Read one set per model, even for large batches. Preview can omit the
+ * properties and tenancies about to be archived. Confirmation runs the same
+ * check without omissions after archiving those records.
  */
 export async function findContactReferences(
   workspaceId: string,
-  contactId: string,
+  contactIds: string[],
   db: Db = prisma,
-): Promise<string[]> {
-  const found: string[] = [];
+  omit?: { propertyIds: string[]; tenancyIds: string[] },
+): Promise<Map<string, string[]>> {
+  const found = new Map(contactIds.map((id) => [id, [] as string[]]));
+  if (!contactIds.length) return found;
   for (const ref of contactReferrers()) {
-    const delegate = (db as unknown as Record<string, CountDelegate | undefined>)[ref.delegate];
-    // A schema rename must fail loudly: silently skipping a referrer would let
-    // rollback archive a contact something still points at.
-    if (!delegate?.count) {
+    const delegate = (db as unknown as Record<string, ReferenceDelegate | undefined>)[ref.delegate];
+    if (!delegate?.findMany) {
       throw new Error(`No Prisma delegate "${ref.delegate}" for contact reference check`);
     }
     const where: Record<string, unknown> = {
       workspaceId,
-      OR: ref.fields.map((f) => ({ [f]: contactId })),
+      OR: ref.fields.map((f) => ({ [f]: { in: contactIds } })),
     };
     if (ref.hasArchivedAt) where.archivedAt = null;
-    if (await delegate.count({ where })) found.push(ref.model);
+    if (omit && ref.model === "Property") where.id = { notIn: omit.propertyIds };
+    if (omit && ref.model === "Tenancy") where.id = { notIn: omit.tenancyIds };
+    const select = Object.fromEntries(ref.fields.map((field) => [field, true]));
+    for (const row of await delegate.findMany({ where, select })) {
+      for (const id of Object.values(row)) {
+        const models = id && found.get(id);
+        if (models && !models.includes(ref.model)) models.push(ref.model);
+      }
+    }
   }
   return found;
 }

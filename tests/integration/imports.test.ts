@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as deadlines from "@/server/services/deadlines";
 import { makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
 import * as imports from "@/server/services/imports";
+import { setPaymentSchedule, transitionPayment } from "@/server/services/payments";
 import * as properties from "@/server/services/properties";
 
 // T6.1 ⛔ — commit, partial-conflict commit, rollback restore-of-visibility.
@@ -197,7 +198,75 @@ describe("import commit", () => {
   });
 });
 
+async function reviewedRollback(id: string) {
+  const { rollback } = await imports.getImportBatch(W.ctx, id, true);
+  expect(rollback?.blockers).toEqual([]);
+  return imports.rollbackImportBatch(W.ctx, id, rollback!.key);
+}
+
 describe("import rollback", () => {
+  it("blocks a stale CSV rollback and a fresh review when a schedule was added after import", async () => {
+    const batch = await imports.createImportBatch(W.ctx, "EXCEL");
+    const rows = imports.parseCsvRows([
+      imports.CSV_COLUMNS.join(","),
+      "Dubai Marina,Tower,201,,2026-06-01,2027-05-31,74000",
+    ].join("\n"));
+    await imports.addImportRows(W.ctx, batch.id, rows);
+    await imports.commitImportBatch(W.ctx, batch.id);
+    const { rollback } = await imports.getImportBatch(W.ctx, batch.id, true);
+    expect(rollback).toMatchObject({ payments: 0, blockers: [] });
+    const tenancy = await prisma.tenancy.findFirstOrThrow({ where: { workspaceId: W.workspaceId } });
+    const [payment] = await setPaymentSchedule(W.ctx, tenancy.id, [
+      { seq: 1, amount: 74000, dueDate: tenancy.startDate },
+    ]);
+    await expect(imports.rollbackImportBatch(W.ctx, batch.id, rollback!.key)).rejects.toThrow("payments added after import");
+    const current = await imports.getImportBatch(W.ctx, batch.id, true);
+    expect(current.status).toBe("COMMITTED");
+    expect(current.rollback?.blockers[0]).toContain("payments added after import");
+    expect(await prisma.tenancy.findUnique({ where: { id: tenancy.id } })).toMatchObject({ archivedAt: null });
+    expect(await prisma.paymentItem.findUnique({ where: { id: payment.id } })).toMatchObject({ status: "SCHEDULED" });
+    await transitionPayment(W.ctx, payment.id, "CANCELLED");
+    await reviewedRollback(batch.id);
+    expect(await prisma.paymentItem.findUnique({ where: { id: payment.id } })).toMatchObject({ status: "CANCELLED" });
+  });
+
+  it("keeps a preview read-only and requires a new review when the impact changes", async () => {
+    const batch = await imports.createImportBatch(W.ctx, "EXCEL");
+    await imports.addImportRows(W.ctx, batch.id, [{ raw: {}, mapped: row({ tenantName: "New tenant" }) }]);
+    await imports.commitImportBatch(W.ctx, batch.id);
+    const { rollback } = await imports.getImportBatch(W.ctx, batch.id, true);
+    expect(rollback).toMatchObject({
+      properties: 1, tenancies: 1, contacts: 1, keptContacts: 0,
+      payments: 2, deadlines: 5, documents: 0, blockers: [],
+    });
+    await expect(imports.rollbackImportBatch(W.ctx, batch.id, "")).rejects.toMatchObject({ status: 409 });
+    const deadline = await prisma.deadline.findFirstOrThrow({ where: { workspaceId: W.workspaceId } });
+    await prisma.deadline.update({ where: { id: deadline.id }, data: { status: "DONE" } });
+    await expect(imports.rollbackImportBatch(W.ctx, batch.id, rollback!.key)).rejects.toMatchObject({ status: 409 });
+    expect((await imports.getImportBatch(W.ctx, batch.id)).status).toBe("COMMITTED");
+    expect(await properties.listProperties(W.ctx)).toHaveLength(1);
+    expect(await prisma.evidenceEvent.count({ where: { type: "IMPORT_ROLLED_BACK", scopeId: batch.id } })).toBe(0);
+    expect((await imports.getImportBatch(W.ctx, batch.id, true)).rollback?.deadlines).toBe(4);
+    await reviewedRollback(batch.id);
+    expect((await prisma.deadline.findUniqueOrThrow({ where: { id: deadline.id } })).status).toBe("DONE");
+  });
+
+  it("blocks rollback when another tenancy uses an imported property", async () => {
+    const batch = await imports.createImportBatch(W.ctx, "EXCEL");
+    await imports.addImportRows(W.ctx, batch.id, [{ raw: {}, mapped: row() }]);
+    await imports.commitImportBatch(W.ctx, batch.id);
+    const { rollback } = await imports.getImportBatch(W.ctx, batch.id, true);
+    const next = await imports.createImportBatch(W.ctx, "EXCEL");
+    await imports.addImportRows(W.ctx, next.id, [{ raw: {}, mapped: row({
+      ejariNo: "2026/118402", startDate: "2026-09-16", endDate: "2027-09-15", paymentItems: [],
+    }) }]);
+    await imports.commitImportBatch(W.ctx, next.id);
+    const blocked = await imports.getImportBatch(W.ctx, batch.id, true);
+    expect(blocked.rollback?.blockers[0]).toContain("later tenancies");
+    await expect(imports.rollbackImportBatch(W.ctx, batch.id, rollback!.key)).rejects.toThrow("later tenancies");
+    expect(await properties.listProperties(W.ctx)).toHaveLength(1);
+  });
+
   it("archives created records via createdRecordRefs and restores visibility", async () => {
     const batch = await imports.createImportBatch(W.ctx, "EXCEL");
     await imports.addImportRows(W.ctx, batch.id, [{ raw: {}, mapped: row() }]);
@@ -205,7 +274,7 @@ describe("import rollback", () => {
 
     expect(await properties.listProperties(W.ctx)).toHaveLength(1);
 
-    const rolled = await imports.rollbackImportBatch(W.ctx, batch.id);
+    const rolled = await reviewedRollback(batch.id);
     expect(rolled!.status).toBe("ROLLED_BACK");
 
     // default lists hide the archived records (restore-of-visibility)
@@ -236,7 +305,9 @@ describe("import rollback", () => {
     const payment = await prisma.paymentItem.findFirstOrThrow({ where: { workspaceId: W.workspaceId } });
     await prisma.paymentItem.update({ where: { id: payment.id }, data: { status: "CLEARED" } });
 
-    await expect(imports.rollbackImportBatch(W.ctx, batch.id)).rejects.toThrow("since changed");
+    const { rollback } = await imports.getImportBatch(W.ctx, batch.id, true);
+    expect(rollback?.blockers[0]).toContain("since changed");
+    await expect(imports.rollbackImportBatch(W.ctx, batch.id, rollback!.key)).rejects.toThrow("since changed");
     expect(await prisma.importBatch.findUnique({ where: { id: batch.id } })).toMatchObject({ status: "COMMITTED" });
     expect(await prisma.tenancy.findUnique({ where: { id: payment.tenancyId } })).toMatchObject({ archivedAt: null });
     expect(await prisma.paymentItem.findUnique({ where: { id: payment.id } })).toMatchObject({ status: "CLEARED" });
@@ -252,6 +323,37 @@ describe("import rollback", () => {
 });
 
 describe("CSV parsing (T6.2)", () => {
+  it("keeps malformed rows visible and refuses to commit new rows added after review", async () => {
+    const batch = await imports.createImportBatch(W.ctx, "EXCEL");
+    const rows = imports.parseCsvRows([
+      imports.CSV_COLUMNS.join(","),
+      "Dubai Marina,Tower,201,,2026-06-01,2027-05-31,74000",
+      "",
+      "Dubai Marina,Tower,202,,2026-06-01,2027-05-31,invalid",
+    ].join("\r\n"));
+    await imports.addImportRows(W.ctx, batch.id, rows);
+    const reviewed = await imports.getImportBatch(W.ctx, batch.id);
+    expect(reviewed.rows).toContainEqual(expect.objectContaining({
+      status: "REJECTED", conflictReason: expect.stringContaining("annualRent"),
+      rawJson: expect.objectContaining({ csvLine: 4 }),
+    }));
+    await imports.addImportRows(W.ctx, batch.id, [{ raw: {}, mapped: row() }]);
+    await expect(imports.commitImportBatch(W.ctx, batch.id, reviewed.reviewKey)).rejects.toMatchObject({ status: 409 });
+    expect(await properties.listProperties(W.ctx)).toHaveLength(0);
+    const current = await imports.getImportBatch(W.ctx, batch.id);
+    const committed = await imports.commitImportBatch(W.ctx, batch.id, current.reviewKey);
+    expect(committed.rows.filter((r) => r.status === "ACCEPTED")).toHaveLength(2);
+    expect(committed.rows.filter((r) => r.status === "REJECTED")).toHaveLength(1);
+  });
+
+  it("keeps commas in quoted spreadsheet fields without shifting later columns", () => {
+    const [parsed] = imports.parseCsvRows([
+      imports.CSV_COLUMNS.join(","),
+      'Dubai Marina,"Heights, Tower ""A""",1204,,2025-09-16,2026-09-15,72000',
+    ].join("\n"));
+    expect(parsed.mapped).toMatchObject({ building: 'Heights, Tower "A"', unitNo: "1204", annualRent: 72000 });
+  });
+
   it("maps template columns and isolates bad rows", () => {
     const csv = [
       "community,building,unitNo,ejariNo,startDate,endDate,annualRent,depositAmount,noticePeriodDays,tenantName,landlordName,propertyType,bedrooms",
@@ -314,7 +416,7 @@ describe("import parties", () => {
     expect(secondTenancy!.landlordContactId).toBe(firstLandlordId);
     expect(await prisma.contact.count({ where: { workspaceId: W.workspaceId, kind: "OWNER", archivedAt: null } })).toBe(1);
 
-    await imports.rollbackImportBatch(W.ctx, second.id);
+    await reviewedRollback(second.id);
     expect(await prisma.contact.count({ where: { id: firstLandlordId!, archivedAt: null } })).toBe(1);
     const newTenant = await prisma.contact.findFirst({ where: { workspaceId: W.workspaceId, name: "New Tenant" } });
     expect(newTenant!.archivedAt).toBeTruthy();
@@ -393,7 +495,7 @@ describe("import document scope (MEDIUM-6)", () => {
       ],
     });
 
-    await imports.rollbackImportBatch(W.ctx, batch.id);
+    await reviewedRollback(batch.id);
 
     const restored = await prisma.document.findUnique({ where: { id: doc.id } });
     expect(restored!.scopeType).toBe("IMPORT_BATCH");
@@ -475,7 +577,9 @@ describe("import rollback contact safety (MEDIUM-7)", () => {
 
     // rolling back the batch that CREATED the landlord must not blank the
     // second tenancy's counterparty
-    await imports.rollbackImportBatch(W.ctx, first.id);
+    const { rollback } = await imports.getImportBatch(W.ctx, first.id, true);
+    expect(rollback).toMatchObject({ keptContacts: 1, contacts: 1, blockers: [] });
+    await reviewedRollback(first.id);
 
     const landlord = await prisma.contact.findUnique({ where: { id: landlordId } });
     expect(landlord!.archivedAt).toBeNull();
@@ -502,7 +606,7 @@ describe("import rollback contact safety (MEDIUM-7)", () => {
       { raw: {}, mapped: row({ landlordName: "Sole Use LLC", tenantName: "Sole Tenant" }) },
     ]);
     await imports.commitImportBatch(W.ctx, batch.id);
-    await imports.rollbackImportBatch(W.ctx, batch.id);
+    await reviewedRollback(batch.id);
 
     for (const name of ["Sole Use LLC", "Sole Tenant"]) {
       const c = await prisma.contact.findFirst({ where: { workspaceId: W.workspaceId, name } });
@@ -536,7 +640,7 @@ describe("import rollback contact safety (MEDIUM-7)", () => {
       },
     });
 
-    await imports.rollbackImportBatch(W.ctx, batch.id);
+    await reviewedRollback(batch.id);
     const landlord = await prisma.contact.findUnique({ where: { id: landlordId } });
     expect(landlord!.archivedAt).toBeNull();
   });
