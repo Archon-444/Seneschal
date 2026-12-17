@@ -63,6 +63,8 @@ test("operator completes the renewal loop and can inspect the successor evidence
   await expect(tenant.getByRole("heading", { name: "Renewal offer" })).toBeVisible();
   await expect(tenant.getByText("AED 84,000").first()).toBeVisible();
   await tenant.getByRole("button", { name: "Accept offer" }).click();
+  await expect(tenant.locator("form")).toContainText("4 cheques");
+  await tenant.getByRole("button", { name: /Confirm acceptance/ }).click();
   await expect(tenant.getByText(/acceptance has been recorded/i)).toBeVisible();
   await tenant.close();
 

@@ -20,7 +20,7 @@ import {
   MAX_UPLOAD_TOTAL_LABEL,
 } from "@/lib/uploadLimits";
 import { APPROVAL_COMMENT_MAX } from "@/lib/approvalLimits";
-import { parseLinkLang } from "@/lib/linkCopy";
+import { COPY, parseLinkLang } from "@/lib/linkCopy";
 
 // Success states echo back WHAT was submitted so the external party gets a
 // concrete receipt, not a generic thank-you. They must never carry the link
@@ -41,7 +41,7 @@ export type OfferResponseState =
       /** Server time the answer was recorded, for the receipt. */
       recordedAt: string;
     }
-  | { status: "error"; message: string };
+  | { status: "error"; action?: "ACCEPT" | "COUNTER" | "ASK"; message: string };
 
 export type ApprovalDecisionState =
   | { status: "idle" }
@@ -89,15 +89,22 @@ export async function respondToOfferAction(
 ): Promise<OfferResponseState> {
   const token = String(formData.get("token") ?? "");
   const validation = await validateLinkToken(token);
-  if (!validation.ok) return { status: "error", message: "This link is no longer available." };
-
-  const action = String(formData.get("action") ?? "") as "ACCEPT" | "COUNTER" | "ASK";
-  if (!["ACCEPT", "COUNTER", "ASK"].includes(action)) {
+  const action = String(formData.get("action") ?? "");
+  if (action !== "ACCEPT" && action !== "COUNTER" && action !== "ASK") {
     return { status: "error", message: "Choose accept, counter, or ask." };
+  }
+  if (!validation.ok || validation.link.purpose !== "TENANT_OFFER") {
+    return { status: "error", action, message: "This link is no longer available." };
   }
   const rent = String(formData.get("annualRent") ?? "").trim();
   const paymentSchedule = String(formData.get("paymentSchedule") ?? "").trim() || undefined;
   const note = String(formData.get("note") ?? "").trim() || undefined;
+  if (action === "ASK" && !note) {
+    return { status: "error", action, message: COPY.questionRequired.en };
+  }
+  if (action === "COUNTER" && (!paymentSchedule || !Number.isFinite(Number(rent)) || Number(rent) <= 0)) {
+    return { status: "error", action, message: COPY.scheduleRequired.en };
+  }
   try {
     await respondToOfferViaLink(validation.link, {
       action,
@@ -107,7 +114,13 @@ export async function respondToOfferAction(
       note,
     });
   } catch (e) {
-    return { status: "error", message: e instanceof Error ? e.message : "Could not record your response." };
+    // Public forms must not echo backend or database exception text.
+    return {
+      status: "error", action,
+      message: e instanceof AuthzError
+        ? e.status === 409 ? COPY.offerClosed.en : "This link is no longer available."
+        : "Could not record your response.",
+    };
   }
   if (String(formData.get("optIn") ?? "") === "on") {
     try {

@@ -69,6 +69,19 @@ explicit dates need reissuing because the old snapshot omitted dates.
 A change of terms or owner makes the old receipt inapplicable. Reissuing
 cancels the previous link. Prior decisions remain in the evidence record.
 
+## Tenant access to renewal offers
+
+A prepared offer can already have status `SENT`. A tenant sees landlord terms
+in the portal only after issuance to their own contact. Issuance is the creation
+of the tenant offer link. It does not establish email delivery. A new contact
+on a reassigned tenancy cannot read a previous recipient’s offer or counter.
+
+The portal asks for a reply only on an active, negotiating case’s current
+landlord proposal. A signed-in response checks the active membership, tenancy,
+contact and unrevoked issuance inside the transaction. It leaves the public
+link’s use count unchanged. The expiry and use limit still apply when
+responding through the link. A tenant cannot accept their own counteroffer.
+
 ## Failed proposal email
 
 Use **Terms → Resend proposal** after checking the tenant address. This requires

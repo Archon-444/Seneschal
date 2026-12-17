@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { addMember, makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
+import { addMember, makeWorkspace, resetDb, type TestActor } from "../helpers";
 import * as clients from "@/server/services/clients";
 import * as contacts from "@/server/services/contacts";
 import * as properties from "@/server/services/properties";
 import * as tenancies from "@/server/services/tenancies";
 import * as payments from "@/server/services/payments";
 import { resolveContactScopeIds } from "@/server/services/contactScope";
+import { createManualDeadline, listDeadlines } from "@/server/services/deadlines";
 
 // Codex P1 regression: a LANDLORD who is landlord-of-record on ONE tenancy but does
 // NOT own the property must see ONLY that tenancy — never the other (e.g. a new
@@ -18,12 +19,14 @@ let propertyId: string;
 let ownTenancyId: string;
 let newTenancyId: string;
 let oldLandlordContactId: string;
+let newOwnerContactId: string;
 
 beforeEach(async () => {
   await resetDb();
   W = await makeWorkspace("Landlord-of-record WS");
   const client = await clients.createClient(W.ctx, { displayName: "Owner Co" });
   const newOwner = await contacts.createContact(W.ctx, { kind: "OWNER", name: "New Owner" });
+  newOwnerContactId = newOwner.id;
   const oldLl = await contacts.createContact(W.ctx, { kind: "OWNER", name: "Old Landlord" });
   oldLandlordContactId = oldLl.id;
 
@@ -58,5 +61,17 @@ describe("landlord-of-record scope is not the whole property", () => {
   it("listPayments excludes the new owner's tenancy", async () => {
     const items = await payments.listPayments(oldLandlord.ctx);
     expect(items.every((i) => i.tenancyId !== newTenancyId)).toBe(true);
+  });
+
+  it("limits standalone property reminders to the current owner while preserving prior contract dates", async () => {
+    const owner = await addMember(W.workspaceId, "LANDLORD", undefined, newOwnerContactId);
+    const dueAt = new Date("2027-01-02");
+    const propertyDate = await createManualDeadline(W.ctx, { propertyId, dueAt, title: "New owner's private reminder" });
+    const leaseDate = await createManualDeadline(W.ctx, { tenancyId: ownTenancyId, dueAt, title: "Final handover" });
+
+    const previous = await listDeadlines(oldLandlord.ctx, { propertyId, kind: "CUSTOM" });
+    expect(previous.map((d) => d.id)).toEqual([leaseDate.id]);
+    const current = await listDeadlines(owner.ctx, { propertyId, kind: "CUSTOM" });
+    expect(current.map((d) => d.id)).toContain(propertyDate.id);
   });
 });

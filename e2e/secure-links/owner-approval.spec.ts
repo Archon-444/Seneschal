@@ -26,7 +26,15 @@ test("owner signs the current offer and the operator sees the receipt on return"
   await expect(signedOut.getByText("Proposed annual rent")).toBeVisible();
   await expect(signedOut.getByText("Annual rent change")).toBeVisible();
   await expect(signedOut.getByText(/Neither action renews the tenancy/)).toBeVisible();
+  const reject = signedOut.getByRole("button", { name: /Reject these terms/ });
+  await expect(reject).toBeEnabled();
+  await reject.press("Enter");
+  await expect(signedOut.getByRole("heading", { name: /Reject these terms/ })).toBeFocused();
+  await expect(signedOut.getByRole("button", { name: /Confirm rejection/ })).toBeVisible();
+  await signedOut.getByRole("button", { name: /Back/ }).press("Enter");
+  await expect(reject).toBeFocused();
   await signedOut.locator('button[value="APPROVED"]').click();
+  await signedOut.getByRole("button", { name: /Confirm approval/ }).click();
   await expect(signedOut.getByText("Your approval has been recorded.")).toBeVisible();
   const downloaded = signedOut.waitForEvent("download");
   await signedOut.getByRole("button", { name: /Save receipt/ }).click();

@@ -69,6 +69,38 @@ export const COPY = {
     ar: "ربما انتهت صلاحية الرابط، أو استُخدم من قبل، أو تم سحبه. يرجى التواصل مع الشخص الذي أرسله لطلب رابط جديد.",
   },
 
+  expiresDubai: { en: "Link expires · Dubai time", ar: "انتهاء صلاحية الرابط · بتوقيت دبي" },
+  issuedDubai: { en: "Issued", ar: "تاريخ الإصدار" },
+  termMissing: { en: "No term recorded", ar: "لم تُحدّد مدة العقد" },
+  until: (date: Pair): Pair => ({ en: `until ${date.en}`, ar: `حتى ${date.ar}` }),
+  newTermFromExpiry: { en: "Expected start based on the current tenancy end date.", ar: "تاريخ البدء المتوقع بناءً على تاريخ انتهاء عقد الإيجار الحالي." },
+  checkTerms: { en: "Check the property, dates and payment schedule before responding.", ar: "راجِع العقار والتواريخ وجدول الدفع قبل الرد." },
+  confirmAccept: { en: "Confirm acceptance", ar: "تأكيد القبول" },
+  confirmApprove: { en: "Confirm approval", ar: "تأكيد الموافقة" },
+  confirmReject: { en: "Confirm rejection", ar: "تأكيد الرفض" },
+  accepting: {
+    en: "This records your acceptance of this version. The managing office will contact you to sign the contract and register it with Ejari.",
+    ar: "ستُسجَّل موافقتك على هذه النسخة. سيتواصل معك مكتب الإدارة لتوقيع العقد وتسجيله في نظام إيجاري.",
+  },
+  countering: {
+    en: "Your proposal replaces this offer for review. The managing office will see your rent and payment schedule.",
+    ar: "سيحلّ اقتراحك محلّ هذا العرض للمراجعة. سيطّلع مكتب الإدارة على الإيجار وجدول الدفع اللذين تقترحهما.",
+  },
+  asking: {
+    en: "Your question goes on the record. It leaves the terms unchanged.",
+    ar: "سيُسجَّل سؤالك وتبقى الشروط كما هي.",
+  },
+  ownerFinal: {
+    en: "Confirming records your decision for this version and closes this link.",
+    ar: "عند التأكيد يُسجَّل قرارك بشأن هذه النسخة ويُغلق هذا الرابط.",
+  },
+  enableReply: { en: "Enable JavaScript to reply.", ar: "فعّل جافاسكربت للرد." },
+  questionRequired: { en: "Enter a question before sending.", ar: "اكتب سؤالك قبل الإرسال." },
+  scheduleRequired: { en: "Enter a payment schedule and annual rent.", ar: "أدخل جدول الدفع والإيجار السنوي." },
+  offerClosed: {
+    en: "This offer is no longer open. Ask the managing office for the latest terms.",
+    ar: "لم يعد هذا العرض متاحاً. تواصل مع مكتب الإدارة للحصول على أحدث الشروط.",
+  },
   offerTitle: { en: "Renewal offer", ar: "عرض تجديد عقد الإيجار" },
   offerStamp: (version: number, date: Pair): Pair => ({
     en: `Offer v${version} · ${date.en}`,
@@ -246,6 +278,9 @@ export function indexSourceName(kind: string | null): Pair {
 // Fixed server-action messages. Anything not listed (per-file limits naming a
 // file) stays in English only.
 const ERROR_AR: Record<string, string> = {
+  [COPY.offerClosed.en]: COPY.offerClosed.ar,
+  [COPY.questionRequired.en]: COPY.questionRequired.ar,
+  [COPY.scheduleRequired.en]: COPY.scheduleRequired.ar,
   [`Please upload at most ${MAX_FILES_PER_REQUEST} files at a time.`]: `يرجى رفع ${MAX_FILES_PER_REQUEST} ملفات كحد أقصى في كل مرة.`,
   [`Those files total more than ${MAX_UPLOAD_TOTAL_LABEL}. Please upload them in smaller batches.`]: `يتجاوز حجم هذه الملفات ${isolate(MAX_UPLOAD_TOTAL_LABEL)}. يرجى رفعها على دفعات أصغر.`,
   "This link is no longer available.": "هذا الرابط لم يعد متاحاً.",

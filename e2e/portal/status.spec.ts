@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { todayInDubai } from "../../src/server/calculators/dates";
+import { expectNoSeriousA11yViolations } from "../fixtures/a11y";
 import { readManifest } from "../fixtures/manifest";
 import { authState } from "../fixtures/paths";
 import { resolveE2eEnvironment } from "../fixtures/testEnvironment";
@@ -41,6 +42,22 @@ test("portal makes missing schedules, due payments and dated leases clear", asyn
     await expect(section("Status Check Current Unit").getByText("No payment schedule on file", { exact: true })).toBeVisible();
     await expect(section("Status Check Future Unit").getByText("Bounced payment", { exact: true })).toBeVisible();
 
+    const file = section("Status Check Future Unit");
+    await file.locator("summary").press("Enter");
+    await expect(file.getByRole("list", { name: "Payment schedule" })).toContainText("Bounced");
+    await file.getByRole("link", { name: /Open tenancy/ }).press("Enter");
+    await expect(tenantPage.getByRole("heading", { name: "Payment schedule" })).toBeVisible();
+    await expect(tenantPage.getByText("Bounced payment", { exact: true })).toBeVisible();
+    await expect(tenantPage.getByRole("button", { name: "Upload document" })).toBeVisible();
+    for (const width of [320, 390, 430]) {
+      await tenantPage.setViewportSize({ width, height: 844 });
+      expect(await tenantPage.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+    await expectNoSeriousA11yViolations(tenantPage);
+    await tenantPage.getByRole("link", { name: "Back to portal" }).click();
+    await expect(file).toBeVisible();
+    expect(await tenantPage.evaluate(() => document.documentElement.scrollWidth)).toBe(430);
+
     const landlordPage = await landlordContext.newPage();
     await landlordPage.goto(`${baseURL}/portal`, { waitUntil: "commit" });
     const row = (name: string) => landlordPage.getByRole("row").filter({ hasText: name });
@@ -48,6 +65,20 @@ test("portal makes missing schedules, due payments and dated leases clear", asyn
     await expect(row("Status Check Future Unit")).toContainText("Future lease on file");
     await expect(row("Status Check Former Unit")).toContainText("No current lease on file");
     await expect(landlordPage.getByText("Vacant", { exact: true })).toHaveCount(0);
+    await landlordPage.getByRole("link", { name: /^Future/ }).click();
+    await expect(row("Status Check Former Unit")).toHaveCount(0);
+    await expect(row("Status Check Current Unit")).toHaveCount(0);
+    await expect(row("Status Check Future Unit")).toBeVisible();
+    for (const width of [430, 390, 320]) {
+      await landlordPage.setViewportSize({ width, height: 844 });
+      expect(await landlordPage.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+    await landlordPage.getByRole("link", { name: /Status Check Future Unit/ }).press("Enter");
+    await expect(landlordPage.getByText("Bounced payment", { exact: true })).toBeVisible();
+    await expect(landlordPage.getByRole("button", { name: "Upload document" })).toHaveCount(0);
+    await landlordPage.getByRole("link", { name: "Back to portal" }).click();
+    await expect(landlordPage).toHaveURL(/\/portal\?lease=future$/);
+    await expect(landlordPage.getByRole("link", { name: /^Future/ })).toHaveAttribute("aria-current", "page");
   } finally {
     await Promise.allSettled([tenantContext.close(), landlordContext.close()]);
     await prisma.$transaction([

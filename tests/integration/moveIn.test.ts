@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addMember, makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
+import * as evidence from "@/server/evidence";
 import * as clients from "@/server/services/clients";
 import * as contacts from "@/server/services/contacts";
 import * as properties from "@/server/services/properties";
@@ -52,6 +53,46 @@ describe("move-in", () => {
     expect(
       await prisma.evidenceEvent.count({ where: { workspaceId: W.workspaceId, type: "MOVEIN_COMPLETED" } }),
     ).toBe(1);
+  });
+
+  it("retains both concurrent acknowledgements and records each side and completion exactly once", async () => {
+    const attempts = await Promise.allSettled(
+      [tenant, landlord, tenant, landlord].map((actor) => moveIn.acknowledgeMoveIn(actor.ctx, moveInId)),
+    );
+    const winners = attempts.filter((result) => result.status === "fulfilled").map((result) => result.value);
+    expect(winners.map((row) => row.status).sort()).toEqual(["COMPLETED", "PARTIALLY_ACKNOWLEDGED"]);
+    for (const attempt of attempts) {
+      if (attempt.status === "rejected") expect(attempt.reason.message).toMatch(/already acknowledged/i);
+    }
+    const final = await moveIn.getMoveIn(tenant.ctx, moveInId);
+    expect(final.status).toBe("COMPLETED");
+    expect(final.tenantAckAt).toBeInstanceOf(Date);
+    expect(final.landlordAckAt).toBeInstanceOf(Date);
+    for (const row of winners) {
+      if (row.tenantAckAt) expect(final.tenantAckAt).toEqual(row.tenantAckAt);
+      if (row.landlordAckAt) expect(final.landlordAckAt).toEqual(row.landlordAckAt);
+    }
+    const where = { workspaceId: W.workspaceId, tenancyId: final.tenancyId };
+    const acknowledgements = await prisma.evidenceEvent.findMany({ where: { ...where, type: "MOVEIN_ACKNOWLEDGED" } });
+    expect(acknowledgements.map((row) => row.actorId).sort()).toEqual([tenant.userId, landlord.userId].sort());
+    expect(await prisma.evidenceEvent.count({ where: { ...where, type: "MOVEIN_COMPLETED" } })).toBe(1);
+  });
+
+  it("rolls back the second acknowledgement if completion evidence cannot be recorded", async () => {
+    const first = await moveIn.acknowledgeMoveIn(tenant.ctx, moveInId);
+    const write = evidence.recordEvidence;
+    const spy = vi.spyOn(evidence, "recordEvidence").mockImplementation((input, tx) => {
+      if (input.type === "MOVEIN_COMPLETED") throw new Error("Completion unavailable");
+      return write(input, tx);
+    });
+    try {
+      await expect(moveIn.acknowledgeMoveIn(landlord.ctx, moveInId)).rejects.toThrow("Completion unavailable");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await moveIn.getMoveIn(tenant.ctx, moveInId)).toEqual(first);
+    expect(await prisma.evidenceEvent.count({ where: { workspaceId: W.workspaceId, type: "MOVEIN_ACKNOWLEDGED" } })).toBe(1);
+    expect((await moveIn.acknowledgeMoveIn(landlord.ctx, moveInId)).status).toBe("COMPLETED");
   });
 
   it("the same party cannot acknowledge twice", async () => {

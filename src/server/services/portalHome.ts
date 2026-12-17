@@ -62,7 +62,7 @@ export async function listLandlordPortalUnits(ctx: AuthzContext, today = todayIn
       id: true, building: true, unitNo: true, community: true, bedrooms: true, propertyType: true,
       tenancies: {
         where: { workspaceId: ctx.workspaceId, archivedAt: null, status: { not: "ARCHIVED" }, endDate: { gte: today } },
-        select: { startDate: true, endDate: true },
+        select: { id: true, startDate: true, endDate: true },
         orderBy: { startDate: "asc" },
         take: 1,
       },
@@ -73,4 +73,20 @@ export async function listLandlordPortalUnits(ctx: AuthzContext, today = todayIn
     leaseState: (lease ? lease.startDate <= today ? "current" : "future" : "none") as LeaseOnFile,
     lease: lease ?? null,
   }));
+}
+
+/** One priority and status vocabulary for the tenant list and the lease file.
+ * A received cheque is still waiting for clearance. Cancelled rows never count
+ * as cleared, even when there is nothing left to pay on the schedule. */
+export function paymentSummary<T extends { status: PaymentStatus; dueDate: Date; seq: number }>(
+  items: readonly T[],
+  today: Date,
+) {
+  const next = paymentAttention(items, today);
+  if (next) return next;
+  if (!items.length) return { state: "missing", item: null } as const;
+  if (items.some((p) => p.status === "RECEIVED" || p.status === "DEPOSITED")) {
+    return { state: "processing", item: null } as const;
+  }
+  return { state: items.some((p) => p.status === "CLEARED") ? "cleared" : "cancelled", item: null } as const;
 }

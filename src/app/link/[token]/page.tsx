@@ -6,14 +6,14 @@ import { getApprovalForLink } from "@/server/services/approvals";
 import { getListingForLink } from "@/server/services/listings";
 import { getPassportForLink } from "@/server/services/tenantPassport";
 import { renderTenantOfferPositionNote } from "@/server/services/renewalTemplates";
-import { formatDubaiDate, renewalDate, todayInDubai } from "@/server/calculators/dates";
+import { formatDubaiDate, formatDubaiDateTime, renewalDate, todayInDubai } from "@/server/calculators/dates";
 import { COPY, indexSourceName, monthsLabel, parseLinkLang, type LinkLang, type Pair } from "@/lib/linkCopy";
 import { formatAed } from "@/lib/money";
 import { UploadProofForm } from "./UploadProofForm";
 import { TenantOfferForm } from "./TenantOfferForm";
 import { ApprovalForm } from "./ApprovalForm";
 import { EnquiryForm } from "./EnquiryForm";
-import { Bi, BiLine, LinkShell, Sheet, Stamp, TermRow, valueLocale } from "./parts";
+import { Bi, BiLine, LinkShell, Sheet, Stamp, TermRow, valueLocale, type DecisionSummary } from "./parts";
 
 // Public secure-link pages: tenant renewal offers, owner sign-offs, external
 // proof uploads. No login; the token lives only in the URL and is never logged
@@ -29,6 +29,75 @@ function dates(d: Date): Pair {
 function one(pair: Pair, lang: LinkLang): string {
   return lang === "ar" ? pair.ar : pair.en;
 }
+
+/** The two decisions use distinct baselines. Owner sign-off compares to
+ * case opening rent. The tenant compares to their current annual rent. */
+function RenewalTerms({
+  lang, summary, baseline, expiry, issued, owner, children,
+}: {
+  lang: LinkLang;
+  summary: DecisionSummary;
+  baseline: number | null;
+  expiry: Date;
+  issued: Date;
+  owner?: boolean;
+  children: React.ReactNode;
+}) {
+  const change = baseline == null ? null : summary.annualRent - baseline;
+  const diff = owner && change != null ? Math.round(change * 100) / 100 : change;
+  const pct = !owner && baseline != null && baseline > 0 && diff != null ? ((Math.abs(diff) / baseline) * 100).toFixed(1) : null;
+  const money = (n: number) => formatAed(n, valueLocale(lang));
+  return (
+    <Sheet className="min-w-0 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2">
+        <h1 className="font-slab text-[28px] font-semibold leading-tight sm:text-[32px]">
+          <Bi pair={owner ? COPY.approvalTitle : COPY.offerTitle} lang={lang} arClassName={lang === "both" ? "mt-1 text-xl" : ""} />
+        </h1>
+        <Stamp rtl={lang === "ar"}>
+          <bdi className="figure">v{summary.version}</bdi>
+        </Stamp>
+      </div>
+      <p className="mt-3 font-semibold"><bdi>{summary.unit}</bdi></p>
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-[13px] text-ink-muted">
+        <BiLine pair={COPY.issuedDubai} lang={lang} />
+        <bdi className="figure">{one(dates(todayInDubai(issued)), lang)}</bdi>
+      </div>
+      <dl className="my-4 rounded-md border border-sheet-line bg-desk/50 px-4">
+        <div className="py-3">
+          <dt className="text-sm font-medium text-ink-soft"><BiLine pair={COPY.proposedRent} lang={lang} /></dt>
+          <dd className="mt-1"><bdi className="figure text-2xl font-semibold sm:text-[28px]">{money(summary.annualRent)}</bdi></dd>
+        </div>
+        {baseline != null && diff != null && (
+          <>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-sheet-line py-2.5">
+              <dt className="text-[13px] text-ink-soft"><Bi pair={owner ? COPY.approvalRentAtOpening : COPY.currentRent} lang={lang} /></dt>
+              <dd><bdi className="figure">{money(baseline)}</bdi></dd>
+            </div>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-sheet-line py-2.5">
+              <dt className="text-[13px] text-ink-soft"><Bi pair={owner ? COPY.approvalRentChange : COPY.change} lang={lang} /></dt>
+              <dd>
+                {diff === 0 ? <Bi pair={COPY.noChange} lang={lang} /> : (
+                  <bdi className="figure" dir={lang === "ar" ? "rtl" : "ltr"}>
+                    {lang === "ar" ? (diff > 0 ? COPY.increaseWord : COPY.decreaseWord) + " " : diff > 0 ? "+" : "−"}
+                    {money(Math.abs(diff))}{pct && <> <bdi dir="ltr">({pct}%)</bdi></>}
+                  </bdi>
+                )}
+              </dd>
+            </div>
+          </>
+        )}
+      </dl>
+      {children}
+      <div className="mt-3 border-t border-rule pt-3 text-[13px] text-ink-soft">
+        <BiLine pair={COPY.expiresDubai} lang={lang} />
+        <div className="figure mt-1">{formatDubaiDateTime(expiry, valueLocale(lang))}</div>
+      </div>
+    </Sheet>
+  );
+}
+
+const reviewLayout = "grid items-start gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]";
+const decisionPanel = "min-w-0 space-y-4 rounded-md border border-sheet-line bg-white p-5 sm:p-7 [overflow-wrap:anywhere]";
 
 export default async function ExternalLinkPage({
   params,
@@ -157,8 +226,6 @@ export default async function ExternalLinkPage({
 
     const loc = valueLocale(lang);
     const money = (n: number) => formatAed(n, loc);
-    const issued = dates(todayInDubai(validation.link.createdAt));
-    const expires = dates(todayInDubai(validation.link.expiresAt));
     const start = offer.proposedStartDate ?? renewalDate(offer.currentEndDate).date;
     const term =
       offer.proposedStartDate && offer.proposedEndDate
@@ -166,9 +233,11 @@ export default async function ExternalLinkPage({
         : [offer.termMonths != null ? one(monthsLabel(offer.termMonths), lang) : null, one(COPY.from(dates(start)), lang)]
             .filter(Boolean)
             .join(" · ");
-    const diff = offer.proposedRent - offer.currentRent;
-    const pct = offer.currentRent > 0 ? ((Math.abs(diff) / offer.currentRent) * 100).toFixed(1) : null;
-    const hasFigure = offer.permittedMax != null || offer.marketRentAvg != null;
+    const summary = {
+      unit: offer.unit, version: offer.version, annualRent: offer.proposedRent, term,
+      payment: [offer.paymentSchedule, offer.paymentMethod].filter(Boolean).join(" · "),
+    };
+    const reference = offer.permittedMax ?? offer.marketRentAvg;
     const position = renderTenantOfferPositionNote({
       proposedRent: offer.proposedRent,
       currentRent: offer.currentRent,
@@ -178,127 +247,45 @@ export default async function ExternalLinkPage({
       sourceName: indexSourceName(offer.indexSourceKind),
       provisional: offer.indexProvisional,
     });
-    const stamp = COPY.offerStamp(offer.version, issued);
-
     return (
-      <LinkShell lang={lang}>
-        <Sheet>
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] text-ink-muted" dir="ltr">
-                {offer.unit}
-              </p>
-              <h1 className="mt-1 font-slab text-[28px] font-semibold leading-tight">
-                <Bi pair={COPY.offerTitle} lang={lang} arClassName={lang === "both" ? "mt-1 text-xl" : ""} />
-              </h1>
-            </div>
-            <Stamp rtl={lang === "ar"}>
-              {lang === "ar" ? (
-                <span lang="ar">{stamp.ar}</span>
-              ) : (
-                <>
-                  Offer v{offer.version}
-                  <br />
-                  {issued.en}
-                </>
-              )}
-            </Stamp>
-          </div>
-
-          <p className="mt-4 text-[15px] leading-relaxed">
-            <Bi pair={COPY.offerIntro(offer.unit)} lang={lang} arClassName="mt-1 text-ink-soft" />
-          </p>
-
-          <dl className="mt-4">
-            <TermRow label={COPY.proposedRent} lang={lang}>
-              <span className="figure text-lg font-semibold">{money(offer.proposedRent)}</span>
-            </TermRow>
-            <TermRow label={COPY.currentRent} lang={lang}>
-              <span className="figure">{money(offer.currentRent)}</span>
-            </TermRow>
-            <TermRow label={COPY.change} lang={lang}>
-              {diff === 0 ? (
-                one(COPY.noChange, lang)
-              ) : lang === "ar" ? (
-                <span className="figure">
-                  {diff > 0 ? COPY.increaseWord : COPY.decreaseWord} {money(Math.abs(diff))}
-                  {pct ? ` (${pct}%)` : ""}
-                </span>
-              ) : (
-                <span className="figure">
-                  {diff > 0 ? "+" : "−"}
-                  {money(Math.abs(diff))}
-                  {pct ? ` (${pct}%)` : ""}
-                </span>
-              )}
-            </TermRow>
-            <TermRow label={COPY.newTerm} lang={lang}>
-              <span className="figure">{term}</span>
-            </TermRow>
-            <TermRow label={COPY.payment} lang={lang}>
-              <span dir="ltr">
-                {offer.paymentSchedule}
-                {offer.paymentMethod ? ` · ${offer.paymentMethod}` : ""}
-              </span>
-            </TermRow>
-            {offer.permittedMax != null ? (
-              <TermRow label={COPY.indexMaximum} lang={lang}>
-                <span className="figure">{money(offer.permittedMax)}</span>
-                <sup className="figure ms-0.5 text-[11px] font-semibold text-seal">1</sup>
+      <LinkShell lang={lang} decision>
+        <div className={reviewLayout}>
+          <RenewalTerms lang={lang} summary={summary} baseline={offer.currentRent} expiry={validation.link.expiresAt} issued={validation.link.createdAt}>
+            <dl>
+              <TermRow label={COPY.newTerm} lang={lang}>
+                <span className="figure">{term}</span>
+                {!offer.proposedStartDate && (
+                  <p className="mt-1 text-[13px] text-ink-soft"><Bi pair={COPY.newTermFromExpiry} lang={lang} /></p>
+                )}
               </TermRow>
-            ) : offer.marketRentAvg != null ? (
-              <TermRow label={COPY.indexAverage} lang={lang}>
-                <span className="figure">{money(offer.marketRentAvg)}</span>
-                <sup className="figure ms-0.5 text-[11px] font-semibold text-seal">1</sup>
+              <TermRow label={COPY.payment} lang={lang}>
+                <bdi>{summary.payment}</bdi>
               </TermRow>
-            ) : null}
-          </dl>
-
-          <div className="mt-1 flex gap-2 border-t border-rule pt-3 text-[13px] leading-relaxed text-ink-soft">
-            {hasFigure && <sup className="figure mt-2 text-[11px] font-semibold text-seal">1</sup>}
-            <div className="space-y-1.5">
-              <Bi pair={position} lang={lang} as="p" />
+              {reference != null && (
+                <TermRow label={offer.permittedMax != null ? COPY.indexMaximum : COPY.indexAverage} lang={lang}>
+                  <bdi className="figure">{money(reference)}</bdi>
+                  <sup className="figure ms-0.5 text-[11px] font-semibold text-seal">1</sup>
+                </TermRow>
+              )}
+            </dl>
+            <div className="flex gap-2 border-t border-rule pt-3 text-[13px] leading-relaxed text-ink-soft">
+              {reference != null && <sup className="figure mt-2 text-[11px] font-semibold text-seal">1</sup>}
+              <div className="space-y-1.5"><Bi pair={position} lang={lang} as="p" /></div>
             </div>
-          </div>
-
-          {offer.note && (
-            <div className="mt-4 rounded-md bg-desk/60 px-4 py-3 text-sm">
-              <p className="text-[13px] text-ink-muted">
-                <BiLine pair={COPY.officeMessage} lang={lang} />
-              </p>
-              <p className="mt-1" dir="auto">
-                “{offer.note}”
-              </p>
-            </div>
-          )}
-        </Sheet>
-
-        <section aria-labelledby="answer-heading" className="mt-7 space-y-3">
-          <h2 id="answer-heading" className="font-slab text-xl font-semibold">
-            <BiLine pair={COPY.yourAnswer} lang={lang} />
-          </h2>
-          <p className="text-sm text-ink-muted">
-            <Bi pair={COPY.worksUntil(expires)} lang={lang} />
-          </p>
-          <TenantOfferForm token={token} lang={lang} version={offer.version} />
-        </section>
-
-        <section aria-labelledby="after-heading" className="mt-9 space-y-3">
-          <h2 id="after-heading" className="font-slab text-lg font-semibold">
-            <BiLine pair={COPY.afterTitle} lang={lang} />
-          </h2>
-          <ol className="space-y-3 text-sm leading-relaxed">
-            {COPY.afterSteps.map((step, i) => (
-              <li key={i} className="flex gap-3">
-                <span className="figure w-4 shrink-0 text-ink-muted">{i + 1}</span>
-                <span>
-                  <Bi pair={step} lang={lang} arClassName="mt-1 text-ink-soft" />
-                </span>
-              </li>
-            ))}
-          </ol>
-        </section>
-
+            {offer.note && (
+              <div className="mt-4 rounded-md bg-desk/60 px-4 py-3 text-sm">
+                <p className="text-[13px] text-ink-muted"><BiLine pair={COPY.officeMessage} lang={lang} /></p>
+                <p className="mt-1 whitespace-pre-wrap" dir="auto">“{offer.note}”</p>
+              </div>
+            )}
+          </RenewalTerms>
+          <section aria-labelledby="answer-heading" className={decisionPanel}>
+            <h2 id="answer-heading" className="font-slab text-xl font-semibold">
+              <BiLine pair={COPY.yourAnswer} lang={lang} />
+            </h2>
+            <TenantOfferForm token={token} lang={lang} summary={summary} />
+          </section>
+        </div>
         <Footer lang={lang} />
       </LinkShell>
     );
@@ -307,77 +294,41 @@ export default async function ExternalLinkPage({
   if (validation.link.purpose === "APPROVAL") {
     const approval = await getApprovalForLink(validation.link);
     if (!approval) return <Unavailable lang={lang} />;
-    const money = (n: number) => formatAed(n, valueLocale(lang));
-    const current = approval.currentAnnualRent;
-    const change = current == null ? null : Math.round((approval.annualRent - current) * 100) / 100;
+    const term = [
+      approval.termMonths != null ? one(monthsLabel(approval.termMonths), lang) : null,
+      approval.startDate ? one(COPY.from(dates(approval.startDate)), lang) : null,
+      approval.endDate ? one(COPY.until(dates(approval.endDate)), lang) : null,
+    ].filter(Boolean).join(" · ") || one(COPY.termMissing, lang);
+    const summary = {
+      unit: approval.unit, requester: approval.requester, version: approval.version, annualRent: approval.annualRent,
+      payment: [approval.paymentSchedule, approval.paymentMethod].filter(Boolean).join(" · "), term,
+    };
     return (
-      <LinkShell lang={lang}>
-        <Sheet>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <p className="break-words text-[13px] text-ink-muted" dir="auto">{approval.unit}</p>
-              <h1 className="mt-1 font-slab text-[28px] font-semibold leading-tight">
-                <Bi pair={COPY.approvalTitle} lang={lang} arClassName={lang === "both" ? "mt-1 text-xl" : ""} />
-              </h1>
-            </div>
-            <Stamp rtl={lang === "ar"}>
-              <Bi pair={COPY.version} lang={lang} />
-              <bdi className="figure">v{approval.version}</bdi>
-            </Stamp>
-          </div>
-          <dl className="mt-5">
-            <TermRow label={COPY.approvalRequester} lang={lang}>
-              <bdi className="break-words">{approval.requester}</bdi>
-            </TermRow>
-            <TermRow label={COPY.party} lang={lang}>
-              <Bi pair={approval.party === "LANDLORD" ? COPY.partyLandlord : COPY.partyTenant} lang={lang} />
-            </TermRow>
-          </dl>
-          <dl className="rounded-md border border-rule bg-desk px-4">
-            {current != null && (
-              <div className="py-3">
-                <dt className="text-[13px] text-ink-muted"><BiLine pair={COPY.approvalRentAtOpening} lang={lang} /></dt>
-                <dd className="mt-1"><bdi className="figure">{money(current)}</bdi></dd>
-              </div>
-            )}
-            <TermRow label={COPY.proposedRent} lang={lang}>
-              <bdi className="figure text-xl font-semibold">{money(approval.annualRent)}</bdi>
-            </TermRow>
-            {change != null && (
-              <TermRow label={COPY.approvalRentChange} lang={lang}>
-                {change === 0
-                  ? <Bi pair={COPY.approvalRentSame} lang={lang} />
-                  : <bdi className="figure">{change > 0 ? "+" : "−"}{money(Math.abs(change))}</bdi>}
-              </TermRow>
-            )}
-          </dl>
-          <dl className="mt-4">
-            <TermRow label={COPY.payment} lang={lang}>
-              <span dir="ltr">
-                {approval.paymentSchedule}
-                {approval.paymentMethod ? ` · ${approval.paymentMethod}` : ""}
-              </span>
-            </TermRow>
-            {(approval.termMonths != null || approval.startDate || approval.endDate) && (
+      <LinkShell lang={lang} decision>
+        <div className={reviewLayout}>
+          <RenewalTerms lang={lang} summary={summary} baseline={approval.currentAnnualRent} expiry={validation.link.expiresAt} issued={validation.link.createdAt} owner>
+            <dl>
               <TermRow label={COPY.newTerm} lang={lang}>
-                {[
-                  approval.termMonths != null ? one(monthsLabel(approval.termMonths), lang) : null,
-                  approval.startDate ? one(COPY.from(dates(approval.startDate)), lang) : null,
-                  approval.endDate ? one({ en: "until ", ar: "حتى " }, lang) + one(dates(approval.endDate), lang) : null,
-                ].filter(Boolean).join(" · ")}
+                <span className="figure">{term}</span>
               </TermRow>
-            )}
-          </dl>
-        </Sheet>
-        <section aria-labelledby="decision-heading" className="mt-7 space-y-3">
-          <h2 id="decision-heading" className="font-slab text-xl font-semibold">
-            <BiLine pair={COPY.yourDecision} lang={lang} />
-          </h2>
-          <ApprovalForm token={token} lang={lang} summary={{
-            unit: approval.unit, requester: approval.requester, version: approval.version,
-            annualRent: approval.annualRent,
-          }} />
-        </section>
+              <TermRow label={COPY.payment} lang={lang}>
+                <bdi>{summary.payment}</bdi>
+              </TermRow>
+              <TermRow label={COPY.party} lang={lang}>
+                <Bi pair={approval.party === "LANDLORD" ? COPY.partyLandlord : COPY.partyTenant} lang={lang} />
+              </TermRow>
+              <TermRow label={COPY.approvalRequester} lang={lang}>
+                <bdi>{approval.requester}</bdi>
+              </TermRow>
+            </dl>
+          </RenewalTerms>
+          <section aria-labelledby="decision-heading" className={decisionPanel}>
+            <h2 id="decision-heading" className="font-slab text-xl font-semibold">
+              <BiLine pair={COPY.yourDecision} lang={lang} />
+            </h2>
+            <ApprovalForm token={token} lang={lang} summary={summary} />
+          </section>
+        </div>
         <Footer lang={lang} />
       </LinkShell>
     );

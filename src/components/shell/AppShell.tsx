@@ -107,14 +107,15 @@ export function AppShell({
     });
   }
 
-  const operator = nav.some((item) => item.zone);
+  const portal = nav.some((item) => item.href === "/portal");
   const brand = (full: boolean, onNavigate?: () => void) => (
     <Link
-      href="/dashboard"
+      href={portal ? "/portal" : "/dashboard"}
+      prefetch={portal ? false : undefined}
       onClick={onNavigate}
       className={`flex min-w-0 items-center text-ink ${full ? "gap-2" : "justify-center"}`}
     >
-      <Logo reversed={operator} decorative={full} className={operator ? "size-8 shrink-0" : "size-6 shrink-0"} />
+      <Logo reversed decorative={full} className="size-8 shrink-0" />
       {full && (
         <span className="min-w-0">
           <span className="block truncate font-slab text-[20px] font-semibold leading-tight">Seneschal</span>
@@ -125,7 +126,7 @@ export function AppShell({
   );
 
   return (
-    <div className={`flex min-h-screen ${operator ? "operator" : ""}`}>
+    <div className="arch-shell flex min-h-screen">
       {/* Keyboard users: first Tab lands here and jumps past the chrome. */}
       <a
         href="#main-content"
@@ -224,6 +225,10 @@ export function AppShell({
             </div>
           )}
           <div className="flex min-w-0 flex-1 justify-center px-2">
+            {portal && <Link prefetch={false} href="/portal" aria-label="Seneschal home" className="flex min-h-11 items-center gap-2 md:hidden">
+              <Logo decorative className="size-6 shrink-0" />
+              <span className="hidden font-slab text-lg font-semibold min-[360px]:inline">Seneschal</span>
+            </Link>}
             {search && <CommandPalette search={search} />}
           </div>
           {creates.length > 0 && (
@@ -257,7 +262,7 @@ export function AppShell({
               }
             </Dropdown>
           )}
-          <NotificationBell initialUnread={initialUnread} />
+          <NotificationBell initialUnread={initialUnread} portal={portal} />
           <UserMenu
             name={user.name}
             email={user.email}

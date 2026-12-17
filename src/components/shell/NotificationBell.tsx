@@ -28,7 +28,7 @@ function shortDate(iso: string): string {
   });
 }
 
-export function NotificationBell({ initialUnread }: { initialUnread: number }) {
+export function NotificationBell({ initialUnread, portal = false }: { initialUnread: number; portal?: boolean }) {
   const [unread, setUnread] = useState(initialUnread);
   const [items, setItems] = useState<FeedItem[] | null>(null);
 
@@ -122,7 +122,7 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
       label={`Notifications${unread ? `, ${unread} unread` : ""}`}
       align="right"
       buttonClassName="relative grid h-8 w-8 place-items-center rounded text-ink-soft hover:bg-desk hover:text-ink"
-      panelClassName="w-80 overflow-hidden rounded border border-sheet-line bg-white shadow-md"
+      panelClassName="w-80 max-w-[calc(100vw-5rem)] overflow-hidden rounded border border-sheet-line bg-white shadow-md"
       button={
         <>
           <BellIcon />
@@ -136,6 +136,7 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
     >
       {(close) => (
         <BellPanel
+          portal={portal}
           items={items}
           onOpen={onPanelOpen}
           onMarkRead={markRead}
@@ -149,6 +150,7 @@ export function NotificationBell({ initialUnread }: { initialUnread: number }) {
 }
 
 function BellPanel({
+  portal,
   items,
   unread,
   onOpen,
@@ -156,6 +158,7 @@ function BellPanel({
   onMarkAll,
   onNavigate,
 }: {
+  portal: boolean;
   items: FeedItem[] | null;
   unread: number;
   onOpen: () => void;
@@ -188,7 +191,9 @@ function BellPanel({
           <p className="px-3 py-6 text-center text-sm text-ink-muted">You&apos;re all caught up.</p>
         ) : (
           items.map((it) => {
-            const href = notificationHref(it);
+            const href = portal
+              ? it.relatedType === "TENANCY" && it.relatedId ? `/portal/tenancies/${encodeURIComponent(it.relatedId)}` : null
+              : notificationHref(it);
             const tone = it.readAt
               ? "border-l-transparent"
               : it.urgent
@@ -235,12 +240,12 @@ function BellPanel({
           })
         )}
       </div>
-      <Link
+      {!portal && <Link
         href="/notifications"
         className="block border-t border-sheet-line px-3 py-2 text-center text-sm text-ink-soft hover:bg-desk hover:text-ink"
       >
         See all
-      </Link>
+      </Link>}
     </div>
   );
 }

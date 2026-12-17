@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { Logo } from "@/components/Logo";
+import { formatAed } from "@/lib/money";
 import { COPY, localesFor, type LinkLang, type Locale, type Pair } from "@/lib/linkCopy";
 
 // Presentational pieces for the public link pages (Record look). No hooks, so
@@ -59,15 +61,21 @@ export function valueLocale(lang: LinkLang): Locale {
   return lang === "ar" ? "ar" : "en";
 }
 
-export function LinkShell({ lang, children }: { lang: LinkLang; children: ReactNode }) {
+export function LinkShell({ lang, children, decision = false }: { lang: LinkLang; children: ReactNode; decision?: boolean }) {
+  const width = decision ? "max-w-6xl lg:px-8" : "max-w-xl";
   const rtl = lang === "ar";
   return (
     <div lang={rtl ? "ar" : "en"} dir={rtl ? "rtl" : "ltr"} className={rtl ? AR : ""}>
-      <header className="mx-auto flex max-w-xl items-center justify-between px-4 pt-5 pb-3">
-        <span className="font-slab text-xl font-bold tracking-tight">{COPY.brand.en}</span>
+      <header className={`mx-auto flex items-center justify-between px-4 pt-5 pb-3 ${width}`}>
+        {decision ? (
+          <span className="flex items-center gap-1 font-slab text-xl font-bold tracking-tight" dir="ltr">
+            <Logo decorative className="size-6" />
+            {COPY.brand.en}
+          </span>
+        ) : <span className="font-slab text-xl font-bold tracking-tight">{COPY.brand.en}</span>}
         <LanguageSwitch lang={lang} />
       </header>
-      <main className="mx-auto max-w-xl px-4 pb-12">{children}</main>
+      <main className={`mx-auto px-4 pb-12 ${width}`}>{children}</main>
     </div>
   );
 }
@@ -134,11 +142,9 @@ export function ReceiptBox({ children }: { children: ReactNode }) {
 
 export function ReceiptRow({ label, lang, children }: { label: Pair; lang: LinkLang; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[7rem_1fr] gap-2">
-      <span className="text-ink-muted">
-        <Bi pair={label} lang={lang === "both" ? "en" : lang} />
-      </span>
-      <span>{children}</span>
+    <div className="grid gap-x-3 gap-y-0.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
+      <span className="text-ink-muted"><Bi pair={label} lang={lang} /></span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
     </div>
   );
 }
@@ -181,6 +187,29 @@ export function LinkError({ pair, lang }: { pair: Pair; lang: LinkLang }) {
   return (
     <div role="alert" className="rounded-md bg-gap-tint px-3 py-2 text-sm text-gap">
       <Bi pair={pair} lang={lang} />
+    </div>
+  );
+}
+
+export type DecisionSummary = {
+  version: number;
+  unit: string;
+  annualRent: number;
+  payment: string;
+  term: string;
+};
+
+/** Repeat the selected version at the final action, including on small screens. */
+export function ConfirmTerms({ summary, lang }: { summary: DecisionSummary; lang: LinkLang }) {
+  return (
+    <div className="space-y-1 border-s-2 border-seal bg-desk/60 px-3 py-2 text-sm [overflow-wrap:anywhere]">
+      <p><bdi>{summary.unit}</bdi></p>
+      <p className="flex flex-wrap items-baseline justify-between gap-x-2 font-semibold">
+        <bdi className="figure text-lg">{formatAed(summary.annualRent, valueLocale(lang))}</bdi>
+        <bdi className="figure">v{summary.version}</bdi>
+      </p>
+      <p className="figure">{summary.term}</p>
+      <p dir="auto">{summary.payment}</p>
     </div>
   );
 }

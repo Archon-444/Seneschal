@@ -1,6 +1,6 @@
 # Seneschal UX rollout
 
-Steps 1–4 are implemented on the Arch working branch for local review. The next design work is Step 5, the landlord and tenant experience. Continue device and accessibility checks throughout the rollout.
+Steps 1–5 are implemented on the Arch working branch for local review. Step 6 is next. Start with the tasks where a missed status or accidental confirmation could affect a contract.
 
 ## 1. Establish the Arch visual language
 
@@ -42,13 +42,29 @@ Properties, Clients, Payments, Evidence, Proof requests, Reports, Members, Assig
 
 ## 5. Tailor landlord and tenant views
 
-Lead with lease coverage and upcoming dates for landlords, then payment status and due dates for tenants. Keep secure offer and approval links focused on the specific decision.
+### Landlord
 
-**Check** that each account sees only its own records. Distinguish a missing payment schedule from a settled account and a missing lease from confirmed vacancy. Review English and Arabic link flows with native speakers.
+**Lease coverage** counts properties the landlord owns. Each unit appears once. A current term takes precedence over a later term. A unit with no current or future lease on file may still be occupied. Select a filter, open the lease and use **Back to portal** to restore the selection.
+
+A former landlord can still see dates on their own contract. Standalone property reminders follow the current owner. Upcoming dates use Dubai calendar days. Portal reminders use standard descriptions to avoid showing internal free text.
+
+### Tenant
+
+The home page prioritizes overdue or bounced payments, then renewals awaiting a reply and upcoming payments. **Show payment schedule** expands the amounts and dates. **Open tenancy** opens the full record with receipts and documents. The home and detail pages use the same payment rules. A received or deposited payment awaits clearance. Cancelled payments, missing schedules and cleared balances each have separate wording.
+
+**Review renewal** opens the issued version. Tenants can ask a question, propose other terms or review and confirm acceptance. A question keeps the proposal open. The response service checks the current recipient, version and case before recording a decision. See [tenant access to renewal offers](renewal-loop.md#tenant-access-to-renewal-offers).
+
+### Shared decisions
+
+**Move-in** shows condition notes, available photos and each party’s acknowledgement time. Confirming records only the current party’s acknowledgement. Both timestamps are required for completion.
+
+An owner sign-off link and a tenant renewal link have different purposes. The owner reviews a specific proposal version. The tenant responds to the offer. The secure pages support English, Arabic and both together. Owner decisions and tenant acceptance require a separate confirmation. Backing out before confirmation leaves the decision unchanged.
+
+**Check** tenant and landlord scope, a sold unit, an archived contact, a reassigned tenancy, two simultaneous acknowledgements, cancelled acceptance, a counteroffer after a question, receipt download and an Arabic reply. Automated examples live in `e2e/portal`, `e2e/secure-links` and `tests/integration`. The local browser checks use simulated widths. Physical devices, screen readers and native-language review remain open.
 
 ## 6. Test mobile and accessibility across journeys
 
-At 320, 390 and 430 CSS pixels, check setup, property lookup, renewal review and import conflicts. Stack key information on phones. Where comparison needs horizontal scrolling, label the region and support keyboard scrolling.
+At 320, 390 and 430 CSS pixels, check setup, property lookup, renewal review, import conflicts and the Step 5 decisions. Repeat the high-impact tasks on a physical iPhone and Android phone. Include VoiceOver and TalkBack. Ask native speakers to review the English and Arabic decision wording. Stack key information on phones. Where comparison needs horizontal scrolling, label the region and support keyboard scrolling.
 
 **Check** for page overflow, visible focus, meaningful screen reader labels and 44-pixel primary touch targets. Pair automated accessibility checks with keyboard and screen reader walkthroughs.
 

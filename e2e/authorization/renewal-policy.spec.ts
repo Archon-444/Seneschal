@@ -36,6 +36,7 @@ test("workspace approval policy applies to open cases and only administrators ca
     const page = await owner.newPage();
     await page.goto(new URL(link).pathname);
     await page.locator('button[value="APPROVED"]').click();
+    await page.getByRole("button", { name: /Confirm approval/ }).click();
     await expect(page.getByText("Your approval has been recorded.")).toBeVisible();
     await owner.close();
     await terms.reload();

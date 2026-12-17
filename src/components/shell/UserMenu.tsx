@@ -20,6 +20,8 @@ const ROLE_LABEL: Record<string, string> = {
   MANAGING_AGENT: "Managing agent",
   LICENSED_PARTNER: "Partner",
   VENDOR: "Vendor",
+  LANDLORD: "Landlord",
+  TENANT: "Tenant",
   AUDITOR: "Auditor",
 };
 
@@ -65,12 +67,16 @@ export function UserMenu({
               {workspaceName ? `${workspaceName} · ` : ""}{ROLE_LABEL[role] ?? role}
             </div>
           </div>
-          <Link href="/settings#profile" role="menuitem" onClick={close} className={itemClass}>
-            <UserIcon /> Profile
-          </Link>
-          <Link href="/settings" role="menuitem" onClick={close} className={itemClass}>
-            <GearIcon /> Settings
-          </Link>
+          {role !== "TENANT" && role !== "LANDLORD" && (
+            <>
+              <Link href="/settings#profile" role="menuitem" onClick={close} className={itemClass}>
+                <UserIcon /> Profile
+              </Link>
+              <Link href="/settings" role="menuitem" onClick={close} className={itemClass}>
+                <GearIcon /> Settings
+              </Link>
+            </>
+          )}
           <form action={signOut} className="border-t border-sheet-line">
             <button type="submit" role="menuitem" className={`${itemClass} w-full text-gap`}>
               <SignOutIcon /> Sign out

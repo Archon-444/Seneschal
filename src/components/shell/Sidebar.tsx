@@ -28,7 +28,9 @@ export function Sidebar({
   const [moreOpen, setMoreOpen] = useState(false);
 
   const link = (item: { href: string; label: string; icon: IconKey }) => {
-    const active = isActive(pathname, item.href);
+    const active = item.href === "/portal"
+      ? pathname === "/portal" || pathname.startsWith("/portal/tenancies/")
+      : isActive(pathname, item.href);
     const Glyph = NAV_ICONS[item.icon];
     const base = `flex items-center rounded px-2.5 text-[13px] transition-colors ${mobile ? "min-h-11 py-2" : "h-9"}`;
     const tone = active ? "nav-current font-medium" : "text-ink-soft hover:bg-desk hover:text-ink";

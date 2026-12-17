@@ -16,11 +16,17 @@ let sibling: TestActor;
 let ownTenancyId: string;
 let siblingTenancyId: string;
 
-async function landlordOfferOn(tenancyId: string) {
+async function draftOfferOn(tenancyId: string) {
   const rc = await renewals.openRenewalCase(W.ctx, tenancyId);
   return renewals.proposeOffer(W.ctx, {
     renewalCaseId: rc.id, party: "LANDLORD", annualRent: 99000, paymentSchedule: "2 cheques",
   });
+}
+
+async function landlordOfferOn(tenancyId: string) {
+  const offer = await draftOfferOn(tenancyId);
+  await renewals.sendOfferToTenant(W.ctx, offer.id);
+  return offer;
 }
 
 beforeEach(async () => {
@@ -41,9 +47,39 @@ beforeEach(async () => {
 describe("authenticated tenant offer response", () => {
   it("lists only own-tenancy offers; a sibling tenancy is denied", async () => {
     const offer = await landlordOfferOn(ownTenancyId);
+    expect(await renewals.tenanciesAwaitingTenantReply(tenant.ctx)).toEqual(new Set([ownTenancyId]));
+    expect(await renewals.tenanciesAwaitingTenantReply(sibling.ctx)).toEqual(new Set());
     const mine = await renewals.listOffersForTenant(tenant.ctx, ownTenancyId);
-    expect(mine.map((o) => o.id)).toContain(offer.id);
+    expect(mine).toMatchObject([{ id: offer.id, canRespond: true }]);
     await expect(renewals.listOffersForTenant(tenant.ctx, siblingTenancyId)).rejects.toThrow();
+  });
+
+  it("keeps prepared terms private before issuance, including when sign-off is required", async () => {
+    const draft = await draftOfferOn(ownTenancyId);
+    expect(await renewals.tenanciesAwaitingTenantReply(tenant.ctx)).toEqual(new Set());
+    expect(await renewals.listOffersForTenant(tenant.ctx, ownTenancyId)).toEqual([]);
+    await expect(renewals.respondToOfferAsTenant(tenant.ctx, draft.id, { action: "ACCEPT" })).rejects.toMatchObject({ status: 409 });
+    await prisma.workspace.update({ where: { id: W.workspaceId }, data: { requireRenewalOwnerApproval: true } });
+    await expect(renewals.sendOfferToTenant(W.ctx, draft.id)).rejects.toThrow(/sign-off/);
+    expect(await renewals.listOffersForTenant(tenant.ctx, ownTenancyId)).toEqual([]);
+    await expect(renewals.respondToOfferAsTenant(tenant.ctx, draft.id, {
+      action: "COUNTER", annualRent: 93000, paymentSchedule: "4 cheques",
+    })).rejects.toMatchObject({ status: 409 });
+    expect(await prisma.offer.count({ where: { tenancyId: ownTenancyId } })).toBe(1);
+  });
+
+  it("retains issued history but refuses stale offers and hides the next draft", async () => {
+    const issued = await landlordOfferOn(ownTenancyId);
+    const draft = await draftOfferOn(ownTenancyId);
+    expect(await renewals.listOffersForTenant(tenant.ctx, ownTenancyId)).toMatchObject([
+      { id: issued.id, canRespond: false, status: "SUPERSEDED" },
+    ]);
+    await expect(renewals.respondToOfferAsTenant(tenant.ctx, issued.id, { action: "ASK" })).rejects.toMatchObject({ status: 409 });
+    await renewals.sendOfferToTenant(W.ctx, draft.id);
+    expect(await renewals.listOffersForTenant(tenant.ctx, ownTenancyId)).toMatchObject([
+      { id: draft.id, canRespond: true }, { id: issued.id, canRespond: false },
+    ]);
+    await expect(renewals.respondToOfferAsTenant(tenant.ctx, issued.id, { action: "ACCEPT" })).rejects.toMatchObject({ status: 409 });
   });
 
   it("counters in-app: creates a TENANT offer (party USER actor, not via link)", async () => {
@@ -58,13 +94,47 @@ describe("authenticated tenant offer response", () => {
     const ev = await prisma.evidenceEvent.findFirst({ where: { type: "OFFER_COUNTERED", scopeId: counter!.id } });
     expect(ev!.actorType).toBe("USER");
     expect(ev!.actorId).toBe(tenant.userId);
+    expect(offers.every((o) => !o.canRespond)).toBe(true);
+    expect(await renewals.tenanciesAwaitingTenantReply(tenant.ctx)).toEqual(new Set());
+    await expect(renewals.respondToOfferAsTenant(tenant.ctx, counter!.id, { action: "ACCEPT" })).rejects.toMatchObject({ status: 409 });
+    expect(await prisma.offer.count({ where: { tenancyId: ownTenancyId, status: "ACCEPTED" } })).toBe(0);
   });
 
-  it("accepts in-app and moves the case toward AGREED", async () => {
+  it("accepts an issued offer in-app after a policy change without consuming the public link", async () => {
     const offer = await landlordOfferOn(ownTenancyId);
+    await prisma.workspace.update({ where: { id: W.workspaceId }, data: { requireRenewalOwnerApproval: true } });
     await renewals.respondToOfferAsTenant(tenant.ctx, offer.id, { action: "ACCEPT" });
     const reloaded = await prisma.offer.findUnique({ where: { id: offer.id } });
     expect(reloaded!.status).toBe("ACCEPTED");
+    expect(await renewals.listOffersForTenant(tenant.ctx, ownTenancyId)).toMatchObject([{ id: offer.id, canRespond: false }]);
+    expect(await prisma.secureLink.findFirstOrThrow({ where: { scopeId: offer.id } })).toMatchObject({ useCount: 0 });
+  });
+
+  it("limits previous proposals and counters to their recipient after a tenant change", async () => {
+    const first = await landlordOfferOn(ownTenancyId);
+    const link = await prisma.secureLink.findFirstOrThrow({ where: { scopeId: first.id, purpose: "TENANT_OFFER" } });
+    await renewals.respondToOfferViaLink(link, { action: "COUNTER", annualRent: 95000, paymentSchedule: "4 cheques" });
+    const next = await landlordOfferOn(ownTenancyId);
+    await renewals.respondToOfferAsTenant(tenant.ctx, next.id, { action: "COUNTER", annualRent: 96000, paymentSchedule: "2 cheques" });
+    const latest = await landlordOfferOn(ownTenancyId);
+    expect(await renewals.listOffersForTenant(tenant.ctx, ownTenancyId)).toHaveLength(5);
+    await tenancies.updateTenancy(W.ctx, ownTenancyId, { tenantContactId: sibling.ctx.subjectContactId! });
+    await expect(renewals.listOffersForTenant(tenant.ctx, ownTenancyId)).rejects.toThrow();
+    expect(await renewals.listOffersForTenant(sibling.ctx, ownTenancyId)).toEqual([]);
+    await expect(renewals.respondToOfferAsTenant(sibling.ctx, latest.id, { action: "ACCEPT" })).rejects.toMatchObject({ status: 409 });
+    await expect(renewals.respondToOfferAsTenant(tenant.ctx, latest.id, { action: "ACCEPT" })).rejects.toThrow();
+    const replacement = await landlordOfferOn(ownTenancyId);
+    expect(await renewals.listOffersForTenant(sibling.ctx, ownTenancyId)).toMatchObject([{ id: replacement.id, canRespond: true }]);
+  });
+
+  it("rejects a stale portal context after membership revocation", async () => {
+    const offer = await landlordOfferOn(ownTenancyId);
+    await prisma.membership.updateMany({
+      where: { workspaceId: W.workspaceId, userId: tenant.userId, role: "TENANT" }, data: { revokedAt: new Date() },
+    });
+    await expect(renewals.listOffersForTenant(tenant.ctx, ownTenancyId)).rejects.toThrow();
+    await expect(renewals.respondToOfferAsTenant(tenant.ctx, offer.id, { action: "ACCEPT" })).rejects.toThrow();
+    expect(await prisma.offer.findUniqueOrThrow({ where: { id: offer.id } })).toMatchObject({ status: "SENT" });
   });
 
   it("a sibling tenant cannot respond to another tenant's offer", async () => {
