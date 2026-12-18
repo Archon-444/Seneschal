@@ -12,6 +12,7 @@ import { paymentSummary } from "@/server/services/portalHome";
 import { listOffersForTenant } from "@/server/services/renewals";
 import { getTenancy } from "@/server/services/tenancies";
 import { DateStamp, PaymentFocus, Schedule, UpcomingDates, portalColumns, portalLink, propertyLabel } from "../../records";
+import { RecordTarget } from "@/components/record/RecordTarget";
 import { AddDocument, OfferResponse } from "./TenancyForms";
 
 type Offers = Awaited<ReturnType<typeof listOffersForTenant>>;
@@ -27,8 +28,10 @@ function Renewal({ tenancyId, offers, rent }: { tenancyId: string; offers: Offer
   return (
     <Sheet label="Renewal proposal">
       <SheetHeading meta={<Chip tone={latest.canRespond ? "pending" : latest.status === "ACCEPTED" ? "onfile" : "neutral"}>
-        {latest.canRespond ? "Awaiting your reply" : status}
-      </Chip>}>Renewal proposal</SheetHeading>
+        <span id="proposal-status">{latest.canRespond ? "Awaiting your reply" : status}</span>
+      </Chip>}>
+        <RecordTarget id="renewal" title="Renewal proposal" describedBy="proposal-status" />
+      </SheetHeading>
       <p className="text-sm text-ink-soft">{latest.party === "TENANT" ? "Your terms" : "Landlord’s terms"} · Version <span className="figure">{latest.version}</span></p>
       <dl className="my-3 flex flex-wrap gap-x-7 gap-y-3 text-[13px]">
         <div><dt className="text-ink-muted">Current annual rent</dt><dd className="figure mt-1 text-base">{formatAed(rent)}</dd></div>
@@ -68,7 +71,7 @@ export default async function TenancyDetailPage({ params, searchParams }: {
   if (!isPersonaRole(ctx.role)) redirect("/portal");
   const { id } = await params;
   const { lease } = await searchParams;
-  const back = ctx.role === "LANDLORD" && (lease === "future" || lease === "current") ? `/portal?lease=${lease}` : "/portal";
+  const back = ctx.role === "LANDLORD" && (lease === "future" || lease === "current" || lease === "none") ? `/portal?lease=${lease}` : "/portal";
   const today = todayInDubai();
   const t = await getTenancy(ctx, id).catch((error) => {
     if (error instanceof AuthzError) notFound();
@@ -100,7 +103,7 @@ export default async function TenancyDetailPage({ params, searchParams }: {
         <div className={portalColumns}>
           <div className="min-w-0 space-y-5">
             <Sheet label="Payment schedule">
-              <SheetHeading>Payment schedule</SheetHeading>
+              <SheetHeading><RecordTarget id="payments" title="Payment schedule" /></SheetHeading>
               <PaymentFocus summary={paymentSummary(items, today)} today={today} />
               <div className="my-3 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-ink-soft">
                 <p>Annual rent <span className="figure font-semibold">{formatAed(String(t.annualRent))}</span></p>
@@ -109,14 +112,15 @@ export default async function TenancyDetailPage({ params, searchParams }: {
               {!!items.length && <div className="border-t border-rule"><Schedule items={items} receipts={byItem} today={today} /></div>}
               <SheetNote>Seneschal records payment status and never holds or moves funds.</SheetNote>
             </Sheet>
-            {!!offers.length && <div id="renewal" className="scroll-mt-5" tabIndex={-1}>
-              <Renewal tenancyId={id} offers={offers} rent={Number(t.annualRent)} />
-            </div>}
+            {!!offers.length && <Renewal tenancyId={id} offers={offers} rent={Number(t.annualRent)} />}
           </div>
           <div className="min-w-0 space-y-5">
             <UpcomingDates dates={dates} today={today} detail />
             <Sheet label="Documents">
-              <SheetHeading><span id="documents" className="scroll-mt-8">Documents</span></SheetHeading>
+              <SheetHeading>
+                <RecordTarget id="documents" title="Documents" describedBy="document-count" />
+              </SheetHeading>
+              <span className="sr-only" id="document-count">{files.length} {files.length === 1 ? "file" : "files"} on this tenancy</span>
               {files.length ? <ul className="divide-y divide-rule">
                 {files.map(({ doc, url }) => (
                   <li key={doc.id} className="py-1">

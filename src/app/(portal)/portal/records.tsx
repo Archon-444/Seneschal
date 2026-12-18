@@ -3,7 +3,7 @@ import { Chip, Sheet, SheetHeading, SheetNote, type ChipTone } from "@/component
 import { formatAed } from "@/lib/money";
 import { daysBetween, formatDubaiDate, isoDate } from "@/server/calculators/dates";
 import type { listDeadlines } from "@/server/services/deadlines";
-import { paymentSummary } from "@/server/services/portalHome";
+import { paymentSummary, type LeaseOnFile } from "@/server/services/portalHome";
 import { viewReceiptAction } from "./tenancies/[id]/actions";
 
 export function propertyLabel(p: { community: string; building: string | null; unitNo: string | null }): string {
@@ -28,15 +28,18 @@ const dateLabels: Record<DeadlineKind, string> = {
 type ListedDate = Awaited<ReturnType<typeof listDeadlines>>[number];
 type Deadline = Pick<ListedDate, "id" | "kind" | "dueAt" | "propertyId"> & { tenancy?: ListedDate["tenancy"] };
 
-export function UpcomingDates({ dates, today, units, detail = false }: {
+export function UpcomingDates({ dates, today, units, lease = "all", detail = false }: {
   dates: Deadline[];
   today: Date;
   units?: Map<string, string>;
+  lease?: LeaseOnFile | "all";
   detail?: boolean;
 }) {
   function entry(d: Deadline) {
     const days = daysBetween(today, d.dueAt);
     const unit = d.tenancy ? propertyLabel(d.tenancy.property) : d.propertyId && units?.get(d.propertyId);
+    const filter = lease === "all" ? "" : `?lease=${lease}`;
+    const destination = d.kind === "CHEQUE_DUE" || d.kind === "CHEQUE_FOLLOWUP" ? "#payments" : "";
     // Manual titles and notes can contain internal instructions for operators.
     const content = (
       <>
@@ -56,7 +59,7 @@ export function UpcomingDates({ dates, today, units, detail = false }: {
     return (
       <li key={d.id} className="border-t border-rule">
         {!detail && d.tenancy ? (
-          <a className="block py-3 hover:bg-desk/70" href={`/portal/tenancies/${d.tenancy.id}`}>{content}</a>
+          <a className="block py-3 hover:bg-desk/70" href={`/portal/tenancies/${d.tenancy.id}${filter}${destination}`}>{content}</a>
         ) : <div className="py-3">{content}</div>}
       </li>
     );
@@ -134,21 +137,21 @@ export function Schedule({ items, receipts, today }: {
         const receipt = receipts?.get(p.id);
         const overdue = p.status === "LATE" || (p.dueDate < today && (p.status === "SCHEDULED" || p.status === "REQUESTED"));
         return (
-          <li key={p.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto_8rem] sm:gap-x-4">
-            <div className="row-span-2 min-w-0 sm:row-span-1">
-              <p><span className="sr-only">Due </span><DateStamp date={p.dueDate} /></p>
-              <p className="mt-1 text-ink-muted">
-                <span className="sr-only">Payment </span><span className="figure">{p.seq}</span> · {methods[p.instrument]}
-                {p.chequeNo && <span className="figure"> {p.chequeNo}</span>}
+          <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-3 sm:grid sm:grid-cols-[minmax(0,1fr)_auto_8rem] sm:gap-x-4">
+            <div className="flex w-full min-w-0 flex-wrap items-baseline justify-between gap-x-2 sm:block">
+              <p><span className="sm:sr-only">Due </span><DateStamp date={p.dueDate} /></p>
+              <p className="text-ink-muted sm:mt-1">
+                <span className="sr-only">Payment </span><span className="figure"><span aria-hidden>#</span>{p.seq}</span> · {methods[p.instrument]}
+                {p.chequeNo && <span className="figure"><span className="sr-only"> number</span> {p.chequeNo}</span>}
               </p>
             </div>
-            <p className="figure text-right text-sm font-semibold">{formatAed(String(p.amount))}</p>
-            <div className="flex flex-wrap items-center justify-end gap-x-3 sm:justify-start">
+            <p className="figure text-right text-sm font-semibold"><span className="sr-only">Amount </span>{formatAed(String(p.amount))}</p>
+            <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-x-3">
               <Chip tone={overdue ? "gap" : statusTone[p.status]}>
                 {overdue ? "Overdue" : p.status[0] + p.status.slice(1).toLowerCase()}
               </Chip>
               {receipt && (
-                <form action={viewReceiptAction}>
+                <form action={viewReceiptAction} className="max-sm:w-full">
                   <input type="hidden" name="documentId" value={receipt} />
                   <button type="submit" className={portalLink}>View receipt<span className="sr-only"> for payment {p.seq}</span></button>
                 </form>

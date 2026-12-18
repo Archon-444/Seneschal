@@ -29,7 +29,7 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
         actions={(canReport || canAssign) && (
           <div className="flex flex-wrap items-center gap-x-3 text-[13px] sm:gap-x-4">
             {canReport && <RecordLinkButton href="/reports">Monthly report</RecordLinkButton>}
-            {canAssign && <Link href="/members/assignments" className="py-3 underline underline-offset-2">Manage assignments</Link>}
+            {canAssign && <Link href="/members/assignments" className="py-3 underline underline-offset-2 max-sm:flex max-sm:min-h-11 max-sm:items-center">Manage assignments</Link>}
           </div>
         )}
       />

@@ -4,7 +4,7 @@ import { WorkspaceFilters, WorkspaceHeader } from "@/components/record/Workspace
 import { formatAed } from "@/lib/money";
 import { requireCtx, homePathFor } from "@/server/auth/request";
 import { isPersonaRole, type AuthzContext } from "@/server/authz";
-import { todayInDubai } from "@/server/calculators/dates";
+import { formatDubaiDate, todayInDubai } from "@/server/calculators/dates";
 import { listDeadlines } from "@/server/services/deadlines";
 import { isLandlordVerified } from "@/server/services/landlords";
 import { tenanciesAwaitingTenantReply } from "@/server/services/renewals";
@@ -53,11 +53,12 @@ async function TenantHome({ ctx }: { ctx: AuthzContext }) {
           </Sheet>}
           {records.map(({ tenancy: t, summary }) => {
             const label = propertyLabel(t.property);
+            const lease = `${label}, lease starting ${formatDubaiDate(t.startDate)}`;
             const href = `/portal/tenancies/${t.id}`;
             return (
               <Sheet key={t.id} label={label}>
                 <SheetHeading meta={pending.has(t.id) && <Chip tone="pending">Renewal awaiting your reply</Chip>}>
-                  <a href={href} className="hover:underline">{label}</a>
+                  <a href={href} aria-label={lease} className="hover:underline">{label}</a>
                 </SheetHeading>
                 <PaymentFocus summary={summary} today={today} />
                 <dl className="my-4 flex flex-wrap gap-x-7 gap-y-3 text-[13px]">
@@ -76,13 +77,14 @@ async function TenantHome({ ctx }: { ctx: AuthzContext }) {
                 </dl>
                 <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-t border-rule pt-3">
                   <a href={pending.has(t.id) ? `${href}#renewal` : href} className={recordButtonClass("primary", "sm:min-h-11")}>
-                    {pending.has(t.id) ? "Review renewal" : "Open tenancy"}<span className="sr-only"> for {label}</span> <span aria-hidden>→</span>
+                    {pending.has(t.id) ? "Review renewal" : "Open tenancy"}<span className="sr-only"> for {lease}</span> <span aria-hidden>→</span>
                   </a>
                   {!!t.paymentItems.length && (
                     <details className="group max-w-full open:w-full">
                       <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
                         <span className="group-open:hidden">Show payment schedule</span>
                         <span className="hidden group-open:inline">Hide payment schedule</span>
+                        <span className="sr-only"> for {lease}</span>
                       </summary>
                       <Schedule items={t.paymentItems} today={today} />
                     </details>
@@ -185,7 +187,7 @@ async function LandlordHome({ ctx, lease }: { ctx: AuthzContext; lease?: string 
           )}
           <SheetNote className="mt-3 border-t border-rule pt-3">Lease dates alone cannot confirm whether a unit is occupied.</SheetNote>
         </Sheet>
-        <UpcomingDates dates={dates} today={today} units={new Map(units.map((u) => [u.id, propertyLabel(u)]))} />
+        <UpcomingDates dates={dates} today={today} lease={selected} units={new Map(units.map((u) => [u.id, propertyLabel(u)]))} />
       </div>
     </>
   );

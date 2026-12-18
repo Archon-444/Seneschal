@@ -39,13 +39,13 @@ export function UserMenu({
   signOut: () => Promise<void>;
 }) {
   const itemClass =
-    "flex items-center gap-2 px-3 py-1.5 text-[13px] text-ink-soft hover:bg-desk focus:bg-desk focus:outline-none";
+    "flex items-center gap-2 px-3 py-1.5 max-sm:min-h-11 text-[13px] text-ink-soft hover:bg-desk focus:bg-desk focus:outline-none";
   return (
     <Dropdown
       label="Account menu"
       align="right"
-      buttonClassName="flex h-8 items-center gap-2 rounded px-1.5 text-left hover:bg-desk"
-      panelClassName="w-60 overflow-hidden rounded border border-sheet-line bg-white py-1 shadow-md"
+      buttonClassName="flex size-11 items-center justify-center sm:h-8 sm:w-auto gap-2 rounded px-1.5 text-left hover:bg-desk"
+      panelClassName="sm:w-60 overflow-y-auto rounded border border-sheet-line bg-white py-1 shadow-md"
       button={
         <>
           <span className="figure grid h-6 w-6 place-items-center rounded-full bg-ink text-[10px] font-semibold text-white">
@@ -69,16 +69,16 @@ export function UserMenu({
           </div>
           {role !== "TENANT" && role !== "LANDLORD" && (
             <>
-              <Link href="/settings#profile" role="menuitem" onClick={close} className={itemClass}>
+              <Link href="/settings#profile" role="menuitem" tabIndex={-1} onClick={close} className={itemClass}>
                 <UserIcon /> Profile
               </Link>
-              <Link href="/settings" role="menuitem" onClick={close} className={itemClass}>
+              <Link href="/settings" role="menuitem" tabIndex={-1} onClick={close} className={itemClass}>
                 <GearIcon /> Settings
               </Link>
             </>
           )}
-          <form action={signOut} className="border-t border-sheet-line">
-            <button type="submit" role="menuitem" className={`${itemClass} w-full text-gap`}>
+          <form role="none" action={signOut} className="border-t border-sheet-line">
+            <button type="submit" role="menuitem" tabIndex={-1} className={`${itemClass} w-full text-gap`}>
               <SignOutIcon /> Sign out
             </button>
           </form>

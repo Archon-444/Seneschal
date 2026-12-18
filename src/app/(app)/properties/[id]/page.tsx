@@ -159,7 +159,7 @@ export default async function PropertyDetailPage({
         <div className="mb-3">
           <Callout tone="pending">
             Viewing an earlier tenancy.{" "}
-            <a href={`/properties/${id}?tab=${tab}${origin.params}`} className="font-medium underline underline-offset-2">View latest tenancy</a>
+            <a href={`/properties/${id}?tab=${tab}${origin.params}`} className="font-medium underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">View latest tenancy</a>
           </Callout>
         </div>
       )}
@@ -227,13 +227,13 @@ export default async function PropertyDetailPage({
         }))}
       >
         {tab === "tenancy" && (
-          <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
+          <div className="grid grid-cols-1 gap-x-10 gap-y-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
             <div className="min-w-0 space-y-8">
               {tenancyFull ? (
                 <>
                   <section>
                     <SheetHeading>Tenancy</SheetHeading>
-                    <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3">
+                    <dl className="grid grid-cols-1 gap-4 min-[380px]:grid-cols-2 sm:grid-cols-3 sm:gap-x-8">
                       <Fact label="Status">
                         <Chip tone={TENANCY_TONE[tenancyFull.status]}>{words(tenancyFull.status)}</Chip>
                       </Fact>
@@ -256,7 +256,7 @@ export default async function PropertyDetailPage({
                       </Fact>
                       <Fact label="Landlord">
                         {landlord ? (
-                          <Link href={`/contacts/${landlord.id}`} className="underline underline-offset-2">
+                          <Link href={`/contacts/${landlord.id}`} className="underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
                             {landlord.name}
                           </Link>
                         ) : (
@@ -265,7 +265,7 @@ export default async function PropertyDetailPage({
                       </Fact>
                       <Fact label="Tenant">
                         {tenant ? (
-                          <Link href={`/contacts/${tenant.id}`} className="underline underline-offset-2">
+                          <Link href={`/contacts/${tenant.id}`} className="underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
                             {tenant.name}
                           </Link>
                         ) : (
@@ -314,13 +314,13 @@ export default async function PropertyDetailPage({
                           {formatDubaiDateTime(event.occurredAt)}
                         </time>
                         <Link href={`/properties/${id}?tab=evidence#event-${event.id}`}
-                          className="mt-1 block text-[13.5px] font-medium underline-offset-2 hover:underline">
+                          className="mt-1 flex items-center text-[13.5px] font-medium underline-offset-2 hover:underline max-sm:min-h-11">
                           {event.title}
                         </Link>
                       </li>
                     ))}
                   </ol>
-                  <Link href={`/properties/${id}?tab=evidence`} className="font-medium underline underline-offset-2">
+                  <Link href={`/properties/${id}?tab=evidence`} className="font-medium underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
                     View evidence history
                   </Link>
                 </section>
@@ -328,7 +328,7 @@ export default async function PropertyDetailPage({
               {pos && renewalRisk?.latestIndex && tenancyFull && (
                 <section>
                   <SheetHeading level={3}>Market position</SheetHeading>
-                  <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
+                  <dl className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-x-6 gap-y-4">
                     <Fact label="Rent vs market">
                       <span className="figure">
                         {Math.abs(rentVsMarketPct)}% {rentVsMarketPct >= 0 ? "below" : "above"}
@@ -348,7 +348,7 @@ export default async function PropertyDetailPage({
                   <SheetNote className="mt-3">
                     Estimated from the captured index{renewalRisk.latestIndex.isBenchmark ? " (community benchmark)" : ""}, source
                     captured <span className="figure">{formatDubaiDate(todayInDubai(renewalRisk.latestIndex.capturedAt))}</span>.{" "}
-                    <Link href={`/renewals/${tenancyFull.id}?view=details`} className="text-ink underline underline-offset-2">
+                    <Link href={`/renewals/${tenancyFull.id}?view=details`} className="text-ink underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
                       Full report
                     </Link>
                   </SheetNote>
@@ -373,7 +373,7 @@ export default async function PropertyDetailPage({
                     </form>
                   ) : moveIn ? (
                     <div className="space-y-3 text-[13.5px]">
-                      <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
+                      <dl className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-x-6 gap-y-3">
                         <Fact label="Landlord">
                           {moveIn.landlordAckAt ? (
                             <>
@@ -425,7 +425,7 @@ export default async function PropertyDetailPage({
               {assetFacts.length > 0 && (
                 <section>
                   <SheetHeading level={3}>Property</SheetHeading>
-                  <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
+                  <dl className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-x-6 gap-y-3">
                     {assetFacts.map((fact) => (
                       <Fact key={fact.label} label={fact.label}>
                         <span className="figure">{fact.value}</span>
@@ -446,6 +446,9 @@ export default async function PropertyDetailPage({
               >
                 Payment schedule
               </SheetHeading>
+              {tenancyFull.paymentItems.length > 0 && (
+                <SheetNote className="mb-3 sm:hidden">Scroll across for cheque details and payment status.</SheetNote>
+              )}
               {tenancyFull.paymentItems.length === 0 ? (
                 <SheetNote>No instalments recorded for this tenancy.</SheetNote>
               ) : (
@@ -494,7 +497,7 @@ export default async function PropertyDetailPage({
                   {docs.map((doc) => (
                     <tr key={doc.id}>
                       <RecordCell>
-                        <Link href={`/vault/${doc.id}`} className="text-ink underline underline-offset-2">
+                        <Link href={`/vault/${doc.id}`} className="text-ink underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
                           {doc.fileName}
                         </Link>
                       </RecordCell>
@@ -552,7 +555,7 @@ export default async function PropertyDetailPage({
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 [overflow-wrap:anywhere]">
       <dt className="text-[12px] text-ink-muted">{label}</dt>
       <dd className="mt-0.5 text-[14px] text-ink">{children}</dd>
     </div>

@@ -117,9 +117,10 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
+summary:focus-visible,
 [tabindex]:focus-visible,
 .focus-ring:focus-visible {
-  outline: 2px solid var(--color-gold-500);
+  outline: 2px solid var(--color-gold-700);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -142,11 +143,29 @@ textarea:focus-visible,
 }
 
 /* Record-look pages ring focus in ink, not gold. */
-.record a:focus-visible,
-.record button:focus-visible,
-.record input:focus-visible,
-.record textarea:focus-visible {
-  outline-color: var(--color-ink);
+.record :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+/* The scroll container clips outlines outside a menu row. */
+.record .header-panel :focus-visible {
+  outline-offset: -3px;
+}
+@media (width < 40rem) {
+  /* A 16px text size avoids automatic zoom on focus in mobile Safari. */
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]), select, textarea) {
+    font-size: max(16px, 1rem);
+    min-height: 44px;
+  }
+  summary {
+    min-height: 44px;
+  }
+}
+@media (forced-colors: active) {
+  [aria-selected="true"], [aria-current="page"] {
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 /* ── Tables: dense rows, calm hover on the shared kit table ─────────────────── */
@@ -262,8 +281,4 @@ dialog.mobile-nav-drawer::backdrop {
 }
 .arch-shell .nav-rail :focus-visible {
   outline-color: var(--color-gold-300);
-}
-.arch-shell .record :is(select, summary, [tabindex="0"]):focus-visible {
-  outline: 2px solid var(--color-ink);
-  outline-offset: 2px;
 }

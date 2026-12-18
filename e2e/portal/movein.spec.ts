@@ -51,6 +51,7 @@ test("move-in shows each party’s own acknowledgement and keeps other tenancies
     await acknowledge.click();
     await dialog.getByRole("button", { name: "Acknowledge", exact: true }).click();
     await expect(sheet.getByRole("status")).toContainText("You have acknowledged");
+    await expect(sheet.getByRole("status")).toBeFocused();
     await expect(sheet).toContainText("Completed");
     await page.getByRole("link", { name: "Back to portal" }).click();
     await expect(page).toHaveURL("/portal");

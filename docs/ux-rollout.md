@@ -1,6 +1,6 @@
 # Seneschal UX rollout
 
-Steps 1–5 are implemented on the Arch working branch for local review. Step 6 is next. Start with the tasks where a missed status or accidental confirmation could affect a contract.
+Steps 1–6 are implemented on the Arch working branch for local review. Step 6 still needs physical device and language checks. The next development step is Step 7, starting with feedback during slow or interrupted saves.
 
 ## 1. Establish the Arch visual language
 
@@ -64,9 +64,25 @@ An owner sign-off link and a tenant renewal link have different purposes. The ow
 
 ## 6. Test mobile and accessibility across journeys
 
-At 320, 390 and 430 CSS pixels, check setup, property lookup, renewal review, import conflicts and the Step 5 decisions. Repeat the high-impact tasks on a physical iPhone and Android phone. Include VoiceOver and TalkBack. Ask native speakers to review the English and Arabic decision wording. Stack key information on phones. Where comparison needs horizontal scrolling, label the region and support keyboard scrolling.
+### Navigation and search
 
-**Check** for page overflow, visible focus, meaningful screen reader labels and 44-pixel primary touch targets. Pair automated accessibility checks with keyboard and screen reader walkthroughs.
+The mobile header gives each control at least 44 × 44 CSS pixels on the tested phone widths. In **Create** and **Account**, use Up, Down, Home and End to change the selection. Escape returns to the trigger. **Notifications** follows normal Tab order. In search, the result count and active match are available to assistive technology. Changing the query clears the previous selection immediately, even during a slow response.
+
+### Records and decisions
+
+On Desk, preview and open are separate targets. In Renewals, deadlines stay visible while supporting details expand. In a property, the payment schedule scrolls within its own labelled region. Tab to it and use the arrow keys to see further columns. Each payment action identifies its instalment.
+
+Onboarding identifies whose details each contact field collects and focuses the invalid contract field. A CSV review can jump from conflicts directly to ready rows. Cancel a rollback to return to its review link. After a tenant response, document upload or move-in acknowledgement, keyboard focus moves to the relevant result. On bilingual decision pages, check both the confirmation and the return path before submitting.
+
+### Notification preferences
+
+Saving keeps focus on the button, announces progress and blocks repeated submissions. If the request is interrupted, the form keeps the selected frequencies and in-app choices so the user can check them and retry. The browser test interrupts the first request, verifies that pressing Enter again while waiting sends no duplicate and checks the saved value after visiting Desk, using Back and reloading Settings.
+
+### Verification
+
+- **Local checks** covered 320, 390 and 430 CSS pixels using synthetic records in Linux Chromium. Browser coverage in `e2e/accessibility`, `e2e/navigation`, `e2e/portal` and `e2e/secure-links` includes focus, target sizes, overflow, keyboard actions and automated accessibility scans. A separate virtual screen reader walkthrough checked labels and text for contact fields, date validation, import conflicts, search and an Arabic question.
+- **Physical device checks remain open.** Repeat setup, search, payment review, rollback cancellation and both parties’ decisions on an iPhone with VoiceOver and an Android phone with TalkBack. Check focus and scrolling with the software keyboard visible and larger text enabled.
+- **Language review remains open.** Ask native English and Arabic speakers to explain the owner and tenant decisions, the effect of asking a question and when a decision becomes final. Include both single-language views and the bilingual view.
 
 ## 7. Polish feedback and transitions
 

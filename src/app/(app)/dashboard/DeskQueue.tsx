@@ -70,7 +70,7 @@ function TaskSummary({ entry, description }: { entry: DeskEntry; description: st
         <Link
           href={entry.href}
           aria-label={description}
-          className={`relative z-10 max-w-full underline decoration-sheet-line underline-offset-[3px] hover:decoration-ink ${titleFirst ? "font-semibold" : "text-ink-soft"}`}
+          className={`relative z-10 max-w-full underline decoration-sheet-line underline-offset-[3px] hover:decoration-ink max-sm:flex max-sm:min-h-11 max-sm:items-center ${titleFirst ? "font-semibold" : "text-ink-soft"}`}
         >
           {entry.label}
         </Link>
@@ -143,7 +143,7 @@ export function DeskQueue({ desk, heading, canReadProperties, canAssign, filtere
         <SheetHeading>{filtered ? "No matching tasks" : "No outstanding tasks"}</SheetHeading>
         <SheetNote>There are no steps, follow-ups or upcoming dates in this view.</SheetNote>
         {filtered && <RecordLinkButton className="mt-4" href="/dashboard">View team tasks</RecordLinkButton>}
-        {filtered && canAssign && <Link className="ml-3 underline" href="/members/assignments">Check assignments</Link>}
+        {filtered && canAssign && <Link className="ml-3 underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center" href="/members/assignments">Check assignments</Link>}
       </Sheet>
     );
   }
@@ -178,17 +178,22 @@ export function DeskQueue({ desk, heading, canReadProperties, canAssign, filtere
                           <TaskSummary entry={entry} description={description} />
                           <DueCell entry={entry} idle={idle} date={date} />
                         </div>
+                        {/* On phones, keep the preview target separate from the direct task link. */}
                         <button
                           type="button"
                           aria-label={`Preview ${description}`}
                           aria-pressed={entry === selected}
                           onClick={() => preview(entry)}
-                          className="grid size-11 shrink-0 cursor-pointer place-items-center text-ink-soft after:absolute after:inset-0"
+                          className="grid size-11 shrink-0 cursor-pointer place-items-center text-ink-soft max-sm:mx-2 max-sm:rounded-md max-sm:border max-sm:border-sheet-line max-sm:bg-white sm:after:absolute sm:after:inset-0"
                         >
                           <svg aria-hidden="true" viewBox="0 0 20 20" className={`size-5 motion-safe:transition-transform ${entry === selected ? "max-lg:rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m7 5 5 5-5 5"/></svg>
                         </button>
                       </div>
-                      {entry === selected && <div className="px-3 py-4 lg:hidden"><Preview entry={entry} canReadProperties={canReadProperties} /></div>}
+                      {entry === selected && (
+                        <div role="region" aria-label={`Preview for ${entry.subject}`} className="px-3 py-4 lg:hidden">
+                          <Preview entry={entry} canReadProperties={canReadProperties} />
+                        </div>
+                      )}
                     </li>
                   );
                 })}
@@ -207,6 +212,7 @@ export function DeskQueue({ desk, heading, canReadProperties, canAssign, filtere
                       <summary className="cursor-pointer border-t border-rule px-4 py-3 text-[13px] font-medium underline underline-offset-2">
                         <span className="group-open:hidden">See all {items.length}</span>
                         <span className="hidden group-open:inline">Show first {SHOWN}</span>
+                        <span className="sr-only"> in {title}</span>
                       </summary>
                       {rows(items.slice(SHOWN))}
                     </details>

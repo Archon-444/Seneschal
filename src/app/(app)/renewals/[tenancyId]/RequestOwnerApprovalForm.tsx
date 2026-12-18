@@ -40,7 +40,7 @@ export function RequestOwnerApprovalForm({
           <input type="hidden" name="contactId" value={contactId} />
           {status === "Pending" ? (
             <details>
-              <summary className="w-fit cursor-pointer py-3 font-medium text-ink underline underline-offset-2">Replace approval link</summary>
+              <summary className="min-h-11 w-fit cursor-pointer py-3 font-medium text-ink underline underline-offset-2">Replace approval link</summary>
               <p className="mb-2">The owner will need the new link to respond to version {version}.</p>
               <RecordSubmitButton variant="secondary" pendingLabel="Replacing…">Cancel old link and replace</RecordSubmitButton>
             </details>
@@ -57,7 +57,7 @@ export function RequestOwnerApprovalForm({
           </code>
         </div>
       )}
-      {state && !state.ok && <p className="text-[12px] text-gap">{state.error}</p>}
+      {state && !state.ok && <p role="alert" className="text-[12px] text-gap">{state.error}</p>}
     </div>
   );
 }

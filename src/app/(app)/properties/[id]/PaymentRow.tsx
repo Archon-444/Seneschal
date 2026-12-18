@@ -75,8 +75,8 @@ export function PaymentRow({
               // behind a confirm. The dialog submits the SAME action.
               <ConfirmDialog
                 key={a.to}
-                trigger={a.label}
-                triggerClassName="text-[13px] text-gap underline-offset-2 hover:underline"
+                trigger={<>{a.label}<span className="sr-only"> for payment {item.seq}</span></>}
+                triggerClassName="text-[13px] text-gap underline-offset-2 max-sm:min-h-11 hover:underline"
                 look="record"
                 title="Record cheque as bounced?"
                 message={`This records cheque ${item.chequeNo ?? `#${item.seq}`} as bounced in the register and its evidence log. Seneschal records status only — no funds are held or moved. If the bank later clears it, record it as received again.`}
@@ -91,8 +91,8 @@ export function PaymentRow({
                 <input type="hidden" name="paymentItemId" value={item.id} />
                 <input type="hidden" name="propertyId" value={propertyId} />
                 <input type="hidden" name="to" value={a.to} />
-                <button className="text-[13px] text-ink-soft underline-offset-2 hover:text-ink hover:underline">
-                  {a.label}
+                <button className="text-[13px] text-ink-soft underline-offset-2 max-sm:min-h-11 hover:text-ink hover:underline">
+                  {a.label}<span className="sr-only"> for payment {item.seq}</span>
                 </button>
               </form>
             ),

@@ -182,7 +182,7 @@ export function AppShell({
               type="button"
               aria-label="Close navigation menu"
               onClick={closeDrawer}
-              className="grid h-11 w-11 place-items-center rounded text-ink-soft hover:bg-desk hover:text-ink"
+              className="grid size-11 shrink-0 place-items-center rounded text-ink-soft hover:bg-desk hover:text-ink"
             >
               <CloseIcon />
             </button>
@@ -192,7 +192,7 @@ export function AppShell({
       </dialog>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className={`${recordFontVariables} record flex h-14 items-center gap-2 border-b border-sheet-line bg-white px-3 text-ink sm:px-4 print:hidden`}>
+        <header className={`${recordFontVariables} record relative flex h-14 items-center gap-1 border-b sm:gap-2 border-sheet-line bg-white px-3 text-ink sm:px-4 print:hidden`}>
           <button
             ref={menuTriggerRef}
             type="button"
@@ -200,7 +200,7 @@ export function AppShell({
             aria-controls="mobile-navigation-drawer"
             aria-expanded={drawerOpen}
             onClick={openDrawer}
-            className="grid h-10 w-10 place-items-center rounded text-ink-soft hover:bg-desk md:hidden"
+            className="grid size-11 shrink-0 place-items-center rounded text-ink-soft hover:bg-desk md:hidden"
           >
             <MenuIcon />
           </button>
@@ -224,8 +224,8 @@ export function AppShell({
               <span className="truncate font-medium text-ink">{section.label}</span>
             </div>
           )}
-          <div className="flex min-w-0 flex-1 justify-center px-2">
-            {portal && <Link prefetch={false} href="/portal" aria-label="Seneschal home" className="flex min-h-11 items-center gap-2 md:hidden">
+          <div className="flex min-w-0 flex-1 justify-center sm:px-2">
+            {portal && <Link prefetch={false} href="/portal" aria-label="Seneschal home" className="flex min-h-11 min-w-11 items-center justify-center gap-2 md:hidden">
               <Logo decorative className="size-6 shrink-0" />
               <span className="hidden font-slab text-lg font-semibold min-[360px]:inline">Seneschal</span>
             </Link>}
@@ -235,8 +235,8 @@ export function AppShell({
             <Dropdown
               label="Create new"
               align="right"
-              buttonClassName="flex h-8 items-center gap-1.5 rounded border border-ink bg-ink px-2.5 text-[13px] font-medium text-white hover:bg-ink-soft"
-              panelClassName="w-56 overflow-hidden rounded border border-sheet-line bg-white py-1 shadow-md"
+              buttonClassName="flex size-11 items-center justify-center gap-1.5 sm:h-8 sm:w-auto rounded border border-ink bg-ink px-2.5 text-[13px] font-medium text-white hover:bg-ink-soft"
+              panelClassName="sm:w-56 overflow-y-auto rounded border border-sheet-line bg-white py-1 shadow-md"
               button={
                 <>
                   <span className="text-base leading-none" aria-hidden="true">+</span>
@@ -252,8 +252,9 @@ export function AppShell({
                       key={c.href}
                       href={c.href}
                       role="menuitem"
+                      tabIndex={-1}
                       onClick={close}
-                      className="flex items-center gap-2 px-3 py-1.5 text-[13px] text-ink-soft hover:bg-desk"
+                      className="flex items-center gap-2 px-3 py-1.5 text-[13px] max-sm:min-h-11 text-ink-soft hover:bg-desk"
                     >
                       <Glyph className="shrink-0 text-ink-soft" /> {c.label}
                     </Link>

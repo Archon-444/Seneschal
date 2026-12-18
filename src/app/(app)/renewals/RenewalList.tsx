@@ -15,8 +15,8 @@ function Notice({ row }: { row: PipelineRow }) {
   if (row.noticeStatus === "SERVED") {
     return (
       <>
-        <span className="md:hidden">Renewal <span className="figure block">{formatDubaiDate(row.renewalDate)}</span></span>
-        <span className="hidden md:block">
+        <span className="lg:hidden">Renewal <span className="figure block">{formatDubaiDate(row.renewalDate)}</span></span>
+        <span className="hidden lg:block">
           <Chip tone="onfile">Notice served</Chip>
         </span>
       </>
@@ -26,7 +26,7 @@ function Notice({ row }: { row: PipelineRow }) {
   const interval = `${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"}`;
   return (
     <>
-      <span className="block text-ink-muted md:sr-only">Notice deadline </span>
+      <span className="block text-ink-muted lg:sr-only">Notice deadline </span>
       <span className="figure block font-medium">{formatDubaiDate(row.noticeGateAt)}</span>
       <span className={`mt-0.5 inline-flex items-center gap-1.5 text-xs ${days < 0 ? "text-gap" : "text-ink-soft"}`}>
         <span aria-hidden className={`size-1.5 shrink-0 ${days < 0 ? "bg-gap" : "bg-gate-open"}`} />
@@ -75,17 +75,17 @@ function Details({ row, compare, access }: { row: PipelineRow; compare: boolean;
 
 export function RenewalList({ rows, compare, access }: { rows: PipelineRow[]; compare: boolean; access: RenewalActionAccess }) {
   const columns = compare
-    ? "grid-cols-[minmax(0,1fr)_auto_2.75rem] md:grid-cols-[1.35fr_1fr_1fr_1fr_2.75rem]"
-    : "grid-cols-[minmax(0,1fr)_auto_2.75rem] md:grid-cols-[1.4fr_1.35fr_1fr_0.9fr_2.75rem]";
+    ? "grid-cols-[minmax(0,1fr)_auto_2.75rem] lg:grid-cols-[1.35fr_1fr_1fr_1fr_2.75rem]"
+    : "grid-cols-[minmax(0,1fr)_auto_2.75rem] lg:grid-cols-[1.4fr_1.35fr_1fr_0.9fr_2.75rem]";
   return (
     <div className="rounded-md border border-sheet-line bg-white">
-      <div aria-hidden className={`hidden items-center gap-x-4 rounded-t-md border-l-[3px] border-l-transparent bg-desk/50 py-3 pl-5 text-[13px] font-medium text-ink-soft md:grid ${columns}`}>
+      <div aria-hidden className={`hidden items-center gap-x-4 rounded-t-md border-l-[3px] border-l-transparent bg-desk/50 py-3 pl-5 text-[13px] font-medium text-ink-soft lg:grid ${columns}`}>
         <span>Property &amp; unit</span>
         <span>{compare ? "Current annual rent" : "Next step"}</span>
         <span>{compare ? "Index position" : "Notice status"}</span>
         <span className={compare ? "text-right" : ""}>{compare ? "Est. uplift / year" : "Renewal date"}</span>
       </div>
-      <ul aria-label={compare ? "Rent comparison" : "Renewal actions"} className="divide-y divide-rule md:border-t md:border-rule">
+      <ul aria-label={compare ? "Rent comparison" : "Renewal actions"} className="divide-y divide-rule lg:border-t lg:border-rule">
         {rows.map((row) => {
           const [community, ...place] = row.unit.split(" · ");
           const name = place.join(" · ") || community || "Unit";
@@ -98,27 +98,27 @@ export function RenewalList({ rows, compare, access }: { rows: PipelineRow[]; co
               details={<Details row={row} compare={compare} access={access} />}
             >
               <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
-                <Link prefetch={false} className="relative z-10 font-semibold underline-offset-4 hover:underline md:text-[15px]" href={`/renewals/${row.tenancyId}`}>
+                <Link prefetch={false} className="relative z-10 font-semibold underline-offset-4 max-lg:inline-flex max-lg:min-h-11 max-lg:items-center hover:underline lg:text-[15px]" href={`/renewals/${row.tenancyId}`}>
                   {name}
                 </Link>
                 {place.length > 0 && <span className="mt-0.5 block text-[13px] text-ink-soft">{community}</span>}
               </div>
               {compare ? (
                 <>
-                  <div className="col-span-2 row-start-2 text-[13px] md:col-span-1 md:row-start-auto md:text-sm">
-                    <span className="md:sr-only">Annual rent </span><Figure amount={row.currentRent} />
+                  <div className="col-span-2 row-start-2 text-[13px] lg:col-span-1 lg:row-start-auto lg:text-sm">
+                    <span className="lg:sr-only">Annual rent </span><Figure amount={row.currentRent} />
                   </div>
-                  <div className="col-span-2 row-start-3 text-[13px] text-ink-soft md:col-span-1 md:row-start-auto md:text-sm">
+                  <div className="col-span-2 row-start-3 text-[13px] text-ink-soft lg:col-span-1 lg:row-start-auto lg:text-sm">
                     <span className="sr-only">Index position </span><Position row={row} />
                   </div>
-                  <div className="col-start-2 row-start-1 text-right text-[13px] font-medium md:col-start-4 md:text-sm">
-                    <span className="block text-xs font-normal text-ink-soft md:sr-only">Est. uplift / year</span><Uplift row={row} />
+                  <div className="col-start-2 row-start-1 text-right text-[13px] font-medium lg:col-start-4 lg:text-sm">
+                    <span className="block text-xs font-normal text-ink-soft lg:sr-only">Est. uplift / year</span><Uplift row={row} />
                   </div>
                 </>
               ) : (
                 <>
-                  <div className="col-span-2 row-start-2 text-sm md:col-span-1 md:row-start-auto">
-                    <Link prefetch={false} className="relative z-10 font-medium underline decoration-sheet-line underline-offset-[3px] hover:decoration-ink" href={action.href}>
+                  <div className="col-span-2 row-start-2 text-sm lg:col-span-1 lg:row-start-auto">
+                    <Link prefetch={false} className="relative z-10 font-medium max-lg:inline-flex max-lg:min-h-11 max-lg:items-center underline decoration-sheet-line underline-offset-[3px] hover:decoration-ink" href={action.href}>
                       {action.label}<span className="sr-only"> · {row.unit}</span>
                     </Link>
                     {action.urgency !== "NONE" && (
@@ -127,10 +127,10 @@ export function RenewalList({ rows, compare, access }: { rows: PipelineRow[]; co
                       </span>
                     )}
                   </div>
-                  <div className="col-start-2 row-start-1 text-right text-xs md:col-start-3 md:text-left md:text-[13px]">
+                  <div className="col-start-2 row-start-1 text-right text-xs lg:col-start-3 lg:text-left lg:text-[13px]">
                     <Notice row={row} />
                   </div>
-                  <div className="hidden text-[13px] md:block">
+                  <div className="hidden text-[13px] lg:block">
                     <span className="sr-only">Renewal date </span><span className="figure">{formatDubaiDate(row.renewalDate)}</span>
                   </div>
                 </>

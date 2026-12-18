@@ -26,14 +26,19 @@ export function TenantOfferForm({ token, lang, summary }: { token: string; lang:
   const [optIn, setOptIn] = useState(false);
   const ready = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const lastChoice = useRef<Answer | null>(null);
   const choices = useRef<HTMLDivElement>(null);
   const loc = valueLocale(lang);
 
   useEffect(() => {
-    if (answer) heading.current?.focus();
+    // Return to the field that needs correction. For link-level failures
+    // the message itself is the useful destination.
+    const issue = form.current?.querySelector<HTMLElement>('[aria-invalid="true"], #offer-error');
+    if (issue) issue.focus();
+    else if (answer) heading.current?.focus();
     else if (lastChoice.current) choices.current?.querySelector<HTMLButtonElement>(`[value="${lastChoice.current}"]`)?.focus();
-  }, [answer, state.status]);
+  }, [answer, state]);
 
   if (state.status === "done") {
     const title =
@@ -93,19 +98,23 @@ export function TenantOfferForm({ token, lang, summary }: { token: string; lang:
     );
   }
 
+  const responseError = state.status === "error" && state.action === answer ? state.message : null;
+  const needsQuestion = responseError === COPY.questionRequired.en && !question.trim();
+  const formError = responseError === COPY.questionRequired.en ? null : responseError;
   return (
-    <form action={formAction} className="space-y-4" aria-busy={pending}>
+    <form ref={form} action={formAction} className="space-y-4" aria-busy={pending}
+      aria-labelledby="offer-choice" aria-describedby="offer-help">
       <input type="hidden" name="token" value={token} />
       <input type="hidden" name="lang" value={lang} />
       <input type="hidden" name="action" value={answer} />
-      <h3 ref={heading} tabIndex={-1} className="font-semibold"><Bi pair={labels[answer]} lang={lang} /></h3>
+      <h3 id="offer-choice" ref={heading} tabIndex={-1} className="scroll-mt-4 font-semibold"><Bi pair={labels[answer]} lang={lang} /></h3>
       {answer === "ACCEPT" && <ConfirmTerms summary={summary} lang={lang} />}
-      <p className="text-sm leading-relaxed text-ink-soft"><Bi pair={help[answer]} lang={lang} arClassName="mt-1" /></p>
+      <p id="offer-help" className="text-sm leading-relaxed text-ink-soft"><Bi pair={help[answer]} lang={lang} arClassName="mt-1" /></p>
       {answer === "COUNTER" && (
         <>
           <div>
             <FieldLabel pair={COPY.counterRent} lang={lang} htmlFor="offer-rent" />
-            <input id="offer-rent" name="annualRent" type="number" min="1" step="1" required inputMode="numeric"
+            <input id="offer-rent" name="annualRent" type="number" min="1" step="1" required inputMode="numeric" dir="ltr"
               value={rent} onChange={(event) => setRent(event.target.value)} readOnly={pending} className={`${linkInputClass} figure`} />
           </div>
           <div>
@@ -121,8 +130,10 @@ export function TenantOfferForm({ token, lang, summary }: { token: string; lang:
         <div>
           <FieldLabel pair={answer === "ASK" ? COPY.yourQuestion : COPY.noteOptional} lang={lang} htmlFor="offer-note" />
           <textarea id="offer-note" name="note" rows={3} required={answer === "ASK"} dir="auto" className={linkInputClass}
+            aria-invalid={needsQuestion || undefined} aria-describedby={needsQuestion ? "offer-error" : undefined}
             value={answer === "ASK" ? question : counterNote} readOnly={pending}
             onChange={(event) => (answer === "ASK" ? setQuestion : setCounterNote)(event.target.value)} />
+          {needsQuestion && <LinkError id="offer-error" pair={COPY.questionRequired} lang={lang} />}
         </div>
       )}
       <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm text-ink-soft">
@@ -130,7 +141,7 @@ export function TenantOfferForm({ token, lang, summary }: { token: string; lang:
           checked={optIn} onChange={(event) => setOptIn(event.target.checked)} />
         <span><Bi pair={COPY.whatsappOptIn} lang={lang} /></span>
       </label>
-      {state.status === "error" && state.action === answer && <LinkError pair={errorPair(state.message)} lang={lang} />}
+      {formError && <LinkError id="offer-error" pair={errorPair(formError)} lang={lang} />}
       <div className="space-y-2.5">
         <button type="submit" disabled={pending} className={primaryButtonClass}>
           <ButtonLabel pair={pending ? COPY.sending : submit[answer]} lang={lang} />

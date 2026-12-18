@@ -59,6 +59,31 @@ test.describe("Portfolio lists", () => {
     }
   });
 
+  test("phone property files keep contacts, payment actions and uploads reachable", async ({ page }) => {
+    const { pendingEvidencePropertyId } = await readManifest();
+    for (const tab of ["tenancy", "payments", "documents"]) {
+      await page.goto(`/properties/${pendingEvidencePropertyId}?tab=${tab}`);
+      const target = tab === "tenancy" ? page.locator('a[href^="/contacts/"]').first()
+        : tab === "payments" ? page.getByRole("button", { name: "Mark received for payment 4" })
+        : page.getByLabel(/^File/);
+      await expect(target).toBeVisible();
+      for (const width of [430, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), tab).toBe(width);
+        expect(await target.evaluate((node) => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      }
+      if (tab === "payments") {
+        const schedule = page.getByRole("region", { name: "Payment schedule" });
+        await schedule.press("ArrowRight");
+        await expect.poll(() => schedule.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+        await page.keyboard.press("Tab");
+        await expect(target).toBeFocused();
+        await expect(target).toBeInViewport();
+      }
+      await expectNoSeriousA11yViolations(page);
+    }
+  });
+
   test("property and client search can be resumed and cleared", async ({ page }) => {
     for (const [path, query, result, back] of [
       ["properties", "1204", "Marina Heights Tower", "Back to property search"],

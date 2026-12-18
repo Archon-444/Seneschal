@@ -8,6 +8,7 @@ import { formatDubaiDateTime } from "@/server/calculators/dates";
 import { listMyMoveIns, listMoveInPhotos } from "@/server/services/moveIn";
 import { getDocumentUrl } from "@/server/services/documents";
 import { acknowledgeMoveInAction } from "./actions";
+import { AcknowledgementResult } from "./AcknowledgementResult";
 
 function propLabel(p: { community: string; building: string | null; unitNo: string | null } | null): string {
   if (!p) return "Your unit";
@@ -106,20 +107,20 @@ export default async function MoveInPage() {
                     <Acknowledgement party="Landlord" mine={landlord} at={m.landlordAckAt} />
                     <Acknowledgement party="Tenant" mine={!landlord} at={m.tenantAckAt} />
                   </dl>
-                  {m[myAck] ? (
-                    <p role="status" className="text-sm font-medium text-onfile">You have acknowledged this condition record.</p>
-                  ) : canAcknowledge && (
-                    <ConfirmDialog
-                      look="record"
-                      trigger="Acknowledge condition"
-                      triggerClassName={recordButtonClass("primary")}
-                      title="Acknowledge this condition record?"
-                      message={<>Your acknowledgement for <strong>{unit}</strong> will be recorded as the {landlord ? "landlord" : "tenant"}. The other party confirms separately.</>}
-                      confirmLabel="Acknowledge"
-                      action={acknowledgeMoveInAction}
-                      hiddenFields={{ id: m.id }}
-                    />
-                  )}
+                  <AcknowledgementResult acknowledged={!!m[myAck]}>
+                    {!m[myAck] && canAcknowledge && (
+                      <ConfirmDialog
+                        look="record"
+                        trigger={<>Acknowledge condition<span className="sr-only"> for {unit}</span></>}
+                        triggerClassName={recordButtonClass("primary")}
+                        title="Acknowledge this condition record?"
+                        message={<>Your acknowledgement for <strong>{unit}</strong> will be recorded as the {landlord ? "landlord" : "tenant"}. The other party confirms separately.</>}
+                        confirmLabel="Acknowledge"
+                        action={acknowledgeMoveInAction}
+                        hiddenFields={{ id: m.id }}
+                      />
+                    )}
+                  </AcknowledgementResult>
                 </Sheet>
               );
             })}

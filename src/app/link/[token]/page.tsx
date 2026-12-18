@@ -54,6 +54,7 @@ function RenewalTerms({
           <Bi pair={owner ? COPY.approvalTitle : COPY.offerTitle} lang={lang} arClassName={lang === "both" ? "mt-1 text-xl" : ""} />
         </h1>
         <Stamp rtl={lang === "ar"}>
+          <span className="sr-only"><Bi pair={COPY.version} lang={lang} /> </span>
           <bdi className="figure">v{summary.version}</bdi>
         </Stamp>
       </div>
@@ -97,7 +98,7 @@ function RenewalTerms({
 }
 
 const reviewLayout = "grid items-start gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]";
-const decisionPanel = "min-w-0 space-y-4 rounded-md border border-sheet-line bg-white p-5 sm:p-7 [overflow-wrap:anywhere]";
+const decisionPanel = "min-w-0 space-y-4 rounded-md border border-sheet-line bg-white p-4 sm:p-7 [overflow-wrap:anywhere] [&_button]:py-2 [&_button>span]:text-start";
 
 export default async function ExternalLinkPage({
   params,

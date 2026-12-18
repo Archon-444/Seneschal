@@ -28,6 +28,10 @@ test.describe("Renewal list", () => {
     await expect(row.getByRole("link", { name: "Attach proof of notice delivery" })).toHaveAttribute(
       "href", `/renewals/${pendingEvidenceTenancyId}?view=case#active-task`,
     );
+    await toggle.press("Tab");
+    await expect(row.getByRole("link", { name: "Attach proof of notice delivery" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(toggle).toBeFocused();
     await expectNoSeriousA11yViolations(page);
     await toggle.press("Space");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -38,6 +42,30 @@ test.describe("Renewal list", () => {
     await expect(page).toHaveURL(/view=case#active-task/);
     await page.goBack();
     await expect(page).toHaveURL(/view=awaiting-evidence&sort=property$/);
+  });
+
+  test("proof and offer labels remain readable on a phone", async ({ page }) => {
+    const { pendingEvidenceTenancyId, awaitingTenantTenancyId } = await readManifest();
+    for (const view of ["case", "details"]) {
+      const id = view === "case" ? pendingEvidenceTenancyId : awaitingTenantTenancyId;
+      await page.goto(`/renewals/${id}?view=${view}`);
+      const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+      await expect(breadcrumb).toBeVisible();
+      if (view === "case") await expect(page.getByLabel(/Service document/)).toBeVisible();
+      if (view === "details") {
+        const offers = page.getByRole("list", { name: "Renewal offers" });
+        await expect(offers).toContainText("Landlord offer");
+        await expect(offers).toContainText("AED 84,000");
+      }
+      for (const width of [430, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), view).toBe(width);
+        for (const link of await breadcrumb.getByRole("link").all()) {
+          expect(await link.evaluate((node) => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+        }
+      }
+      await expectNoSeriousA11yViolations(page);
+    }
   });
 
   test("mobile keeps the relevant date, exposes source quality and fits both views", async ({ page }) => {
@@ -51,13 +79,21 @@ test.describe("Renewal list", () => {
       const switcher = page.getByRole("link", { name: mode });
       await switcher.click();
       await expect(switcher).toHaveAttribute("aria-current", "page");
-      const button = page.getByRole("button", { name: /Details for .*Provisional Tower/ });
+      const row = page.getByRole("listitem").filter({ hasText: "Provisional Tower" });
+      const button = row.getByRole("button", { name: /Details for .*Provisional Tower/ });
       await button.click();
       await expect(button).toHaveAttribute("aria-expanded", "true");
       await expect(page.getByText("Provisional", { exact: true }).last()).toBeVisible();
       for (const width of [320, 390, 430, 768, 1024]) {
         await page.setViewportSize({ width, height: 844 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        if (width <= 430) {
+          const links = row.getByRole("link", { name: /Provisional Tower/ });
+          await expect(links).toHaveCount(mode === "Next actions" ? 2 : 1);
+          for (const link of await links.all()) {
+            expect(await link.evaluate((node) => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+          }
+        }
       }
       await page.setViewportSize({ width: 390, height: 844 });
     }

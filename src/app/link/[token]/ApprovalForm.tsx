@@ -37,13 +37,15 @@ export function ApprovalForm({ token, lang, summary }: { token: string; lang: Li
   const [choice, setChoice] = useState<Choice | null>(null);
   const [comments, setComments] = useState({ APPROVED: "", REJECTED: "" });
   const heading = useRef<HTMLHeadingElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const choices = useRef<HTMLDivElement>(null);
   const lastChoice = useRef<Choice | null>(null);
   const ready = useSyncExternalStore(subscribeToHydration, clientReady, serverReady);
   useEffect(() => {
-    if (choice) heading.current?.focus();
+    if (state.status === "error" && choice) form.current?.querySelector<HTMLElement>("#approval-error")?.focus();
+    else if (choice) heading.current?.focus();
     else if (lastChoice.current) choices.current?.querySelector<HTMLButtonElement>(`[value="${lastChoice.current}"]`)?.focus();
-  }, [choice, state.status]);
+  }, [choice, state]);
 
   if (state.status === "done") {
     const decision = state.decision === "APPROVED" ? COPY.approvalDecisionApproved : COPY.approvalDecisionRejected;
@@ -122,9 +124,9 @@ export function ApprovalForm({ token, lang, summary }: { token: string; lang: Li
 
   const approving = choice === "APPROVED";
   return (
-    <form action={formAction} className="space-y-4" aria-describedby="approval-decision-help" aria-busy={pending}>
+    <form ref={form} action={formAction} className="space-y-4" aria-labelledby="approval-choice" aria-describedby="approval-decision-help" aria-busy={pending}>
       <input type="hidden" name="token" value={token} />
-      <h3 ref={heading} tabIndex={-1} className="font-semibold">
+      <h3 id="approval-choice" ref={heading} tabIndex={-1} className="scroll-mt-4 font-semibold">
         <Bi pair={approving ? COPY.approve : COPY.reject} lang={lang} />
       </h3>
       <ConfirmTerms summary={summary} lang={lang} />
@@ -136,7 +138,7 @@ export function ApprovalForm({ token, lang, summary }: { token: string; lang: Li
         <textarea id="approval-comment" name="comment" rows={3} maxLength={APPROVAL_COMMENT_MAX} className={linkInputClass}
           dir="auto" value={comments[choice]} onChange={(event) => setComments({ ...comments, [choice]: event.target.value })} readOnly={pending} />
       </div>
-      {state.status === "error" && <LinkError pair={errorPair(state.message)} lang={lang} />}
+      {state.status === "error" && <LinkError id="approval-error" pair={errorPair(state.message)} lang={lang} />}
       <div className="space-y-2.5">
         <button type="submit" name="decision" value={choice} disabled={pending} className={primaryButtonClass}>
           <ButtonLabel pair={pending ? COPY.recording : approving ? COPY.confirmApprove : COPY.confirmReject} lang={lang} />

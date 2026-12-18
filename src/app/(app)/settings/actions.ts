@@ -19,6 +19,8 @@ export async function updateProfileAction(formData: FormData) {
   revalidatePath("/settings");
 }
 
+// Return as soon as the writes finish. Streaming a route invalidation with
+// the response can leave the preferences form waiting for confirmation.
 export async function updateNotificationPrefsAction(formData: FormData) {
   const ctx = await requireCtx();
   for (const category of CATEGORIES) {
@@ -27,7 +29,6 @@ export async function updateNotificationPrefsAction(formData: FormData) {
     const inAppEnabled = formData.get(`inapp_${category}`) === "on";
     await setNotificationPreference(ctx, category, cadence as Cadence, inAppEnabled);
   }
-  revalidatePath("/settings");
 }
 
 export async function updateRenewalPolicyAction(_previous: boolean | null, formData: FormData) {

@@ -1,3 +1,4 @@
+import { RecordTarget, RecordTargetLink } from "@/components/record/RecordTarget";
 import { RecordActionForm } from "@/components/record/RecordActionForm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -5,9 +6,10 @@ import type { ImportRow } from "@prisma/client";
 import { AuthzError } from "@/server/authz";
 import { requireCtx } from "@/server/auth/request";
 import { getImportBatch } from "@/server/services/imports";
+import { formatAed } from "@/lib/money";
 import { formatDubaiDate, formatDubaiDateTime } from "@/server/calculators/dates";
 import {
-  Callout, Chip, Figure, RecordLinkButton, RecordScope, Sheet, SheetHeading, SheetNote, recordButtonClass,
+  Callout, Chip, RecordLinkButton, RecordScope, Sheet, SheetHeading, SheetNote, recordButtonClass,
 } from "@/components/record/kit";
 import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
 import { WorkspaceHeader } from "@/components/record/WorkspaceHeader";
@@ -29,7 +31,9 @@ function RollbackReview({ id, review }: { id: string; review: Rollback }) {
   ] as const;
   return (
     <Sheet label="Rollback review">
-      <SheetHeading>{blocked ? "Rollback unavailable" : "Review rollback"}</SheetHeading>
+      <SheetHeading>
+        <RecordTarget id="rollback-review" title={blocked ? "Rollback unavailable" : "Review rollback"} className="scroll-mt-28" />
+      </SheetHeading>
       {blocked ? (
         <Callout tone="gap" role="status">
           {review.blockers.map((reason, index) => <p key={index}>{reason}</p>)}
@@ -56,7 +60,7 @@ function RollbackReview({ id, review }: { id: string; review: Rollback }) {
         </>
       )}
       <div className="mt-4 flex flex-wrap justify-end gap-3">
-        <a href={`/imports/${id}`} className={recordButtonClass("secondary")}>{blocked ? "Back to batch" : "Cancel"}</a>
+        <a href={`/imports/${id}#review-link`} className={recordButtonClass("secondary")}>{blocked ? "Back to batch" : "Cancel"}</a>
         {!blocked && (
           <RecordActionForm save={rollbackBatchAction}>
             <input type="hidden" name="id" value={id} />
@@ -83,8 +87,11 @@ function BatchRow({ row, state }: { row: ImportRow; state: Batch["status"] }) {
   const property = [data.community, data.building, data.unitNo].filter((v) => typeof v === "string" && v).join(" · ");
   const skipped = row.status === "CONFLICT" || row.status === "REJECTED";
   const committed = state === "COMMITTED";
+  const rent = typeof data.annualRent === "number" && Number.isFinite(data.annualRent)
+    ? formatAed(data.annualRent)
+    : typeof data.annualRent === "string" && data.annualRent || "—";
   return (
-    <li className={`grid min-w-0 items-center gap-x-5 gap-y-1.5 border-t border-rule py-3.5 text-sm [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] ${skipped ? "border-l-[3px] border-l-gap bg-gap-tint/50 px-3" : ""}`}>
+    <li className={`grid min-w-0 items-center gap-x-5 gap-y-1.5 border-t border-rule py-3.5 text-sm [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_11rem_5rem] ${skipped ? "border-l-[3px] border-l-gap bg-gap-tint/50 px-3" : ""}`}>
       <div>
         {typeof raw?.csvLine === "number" && (
           <p className="mb-1 text-xs text-ink-soft">CSV line <span className="figure">{raw.csvLine}</span></p>
@@ -94,10 +101,12 @@ function BatchRow({ row, state }: { row: ImportRow; state: Batch["status"] }) {
           <p className="mt-1 text-xs text-ink-soft">Ejari <span className="figure">{data.ejariNo}</span></p>
         )}
       </div>
-      <span className="figure text-[13px] text-ink-soft">{shownDate(data.startDate)} – {shownDate(data.endDate)}</span>
-      {typeof data.annualRent === "number" && Number.isFinite(data.annualRent)
-        ? <Figure amount={data.annualRent} className="text-[13px]" />
-        : <span className="figure text-[13px] text-ink-soft">{typeof data.annualRent === "string" && data.annualRent || "—"}</span>}
+      <span className="figure text-[13px] text-ink-soft">
+        <span className="sr-only">Contract dates </span>{shownDate(data.startDate)} – {shownDate(data.endDate)}
+      </span>
+      <span className="figure text-[13px]">
+        <span className="sr-only">Annual rent </span>{rent}
+      </span>
       <Chip tone={skipped ? "gap" : committed ? "onfile" : "neutral"}>
         {skipped ? "Skipped" : committed ? "Imported" : state === "ROLLED_BACK" ? "Rolled back" : "Ready"}
       </Chip>
@@ -151,6 +160,11 @@ export default async function ImportBatchPage({ params, searchParams }: {
             <SheetNote className="mb-3">
               {pending ? "These rows will be skipped." : "These rows were skipped."} Correct them in the source file and upload only the corrected rows.
             </SheetNote>
+            {accepted.length > 0 && (
+              <a href="#accepted-rows" className="mb-2 inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4">
+                Jump to {accepted.length} {pending ? "ready" : committed ? "imported" : "rolled back"} {accepted.length === 1 ? "row" : "rows"}
+              </a>
+            )}
             <ul>{conflicts.map((row) => <BatchRow key={row.id} row={row} state={batch.status} />)}</ul>
             {!accepted.length && <RecordLinkButton href="/imports" className="mt-4">Upload corrected CSV</RecordLinkButton>}
           </Sheet>
@@ -158,7 +172,9 @@ export default async function ImportBatchPage({ params, searchParams }: {
         {(accepted.length > 0 || conflicts.length === 0) && (
           <Sheet>
             <SheetHeading meta={rowCount(accepted.length)}>
-              {pending ? "Ready to import" : committed ? "Imported tenancies" : "Rolled back tenancies"}
+              <span id="accepted-rows" tabIndex={-1} className="scroll-mt-28">
+                {pending ? "Ready to import" : committed ? "Imported tenancies" : "Rolled back tenancies"}
+              </span>
             </SheetHeading>
             {!accepted.length && <SheetNote>This batch contains no tenancies.</SheetNote>}
             <ul>{accepted.map((row) => <BatchRow key={row.id} row={row} state={batch.status} />)}</ul>
@@ -172,7 +188,9 @@ export default async function ImportBatchPage({ params, searchParams }: {
             )}
             {committed && !batch.rollback && accepted.length > 0 && (
               <div className="flex justify-end border-t border-rule pt-4">
-                <a href={`/imports/${id}?review=rollback`} className={recordButtonClass("secondary")}>Review rollback</a>
+                <RecordTargetLink id="review-link" href={`/imports/${id}?review=rollback#rollback-review`} className={recordButtonClass("secondary", "scroll-mt-24")}>
+                  Review rollback
+                </RecordTargetLink>
               </div>
             )}
           </Sheet>

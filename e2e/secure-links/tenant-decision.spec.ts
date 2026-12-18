@@ -1,13 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { expectNoSeriousA11yViolations } from "../fixtures/a11y";
 import { resetAndSeedE2E } from "../fixtures/globalSetup";
 import { readManifest } from "../fixtures/manifest";
-
-async function fitsPhone(page: Page) {
-  await page.evaluate(() => document.fonts.ready);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-}
+import { checkDecisionLayout } from "./decision-layout";
 
 test("a tenant can check terms, go back without accepting and send a question by keyboard", async ({ page, baseURL }) => {
   const origin = baseURL ?? "http://127.0.0.1:3000";
@@ -33,20 +29,28 @@ test("a tenant can check terms, go back without accepting and send a question by
     await page.goto(path);
     await expect(page.getByText("Proposed annual rent", { exact: true })).toBeVisible();
     await expect(page.getByText(/review official sources before you answer/)).toBeVisible();
-    await fitsPhone(page);
+    await checkDecisionLayout(page);
     const accept = page.getByRole("button", { name: /Accept offer/ });
     await expect(accept).toBeEnabled();
     await accept.press("Enter");
     await expect(page.getByRole("heading", { name: /Accept offer/ })).toBeFocused();
-    await expect(page.getByRole("button", { name: /Confirm acceptance/ })).toBeVisible();
-    await expect(page.locator("form")).toContainText("4 cheques");
-    await fitsPhone(page);
+    await expect(page.getByRole("form", { name: /Accept offer/ })).toContainText("4 cheques");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("checkbox", { name: /WhatsApp/ })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: /Confirm acceptance/ })).toBeFocused();
+    await checkDecisionLayout(page);
     await page.getByRole("button", { name: /Back/ }).press("Enter");
     await expect(accept).toBeFocused();
-    await page.getByRole("button", { name: /Propose other terms/ }).press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: /Propose other terms/ })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: /Propose other terms/ })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("spinbutton", { name: /Your proposed annual rent/ })).toBeFocused();
     await page.getByLabel(/Your proposed annual rent/).fill("82000");
     await page.getByLabel(/Payment schedule/).fill("3 cheques");
-    await fitsPhone(page);
+    await checkDecisionLayout(page);
     await page.getByRole("button", { name: /Back/ }).press("Enter");
     expect(await uses()).toBe(0);
 
@@ -54,14 +58,26 @@ test("a tenant can check terms, go back without accepting and send a question by
     const ask = page.getByRole("button", { name: "طرح سؤال" });
     await expect(ask).toBeEnabled();
     await ask.press("Enter");
-    const question = page.getByLabel("سؤالك");
+    await expect(page.getByRole("heading", { name: "طرح سؤال" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    const question = page.getByRole("textbox", { name: "سؤالك" });
+    await expect(question).toBeFocused();
+    await question.fill("   ");
+    await page.getByRole("button", { name: "إرسال السؤال" }).press("Enter");
+    await expect(question).toHaveAttribute("aria-invalid", "true");
+    await expect(question).toBeFocused();
+    await expect(question).toHaveAccessibleDescription("اكتب سؤالك قبل الإرسال.");
+    expect(await uses()).toBe(0);
     await question.fill("هل يمكن دفع الإيجار على أربع دفعات؟");
-    await fitsPhone(page);
+    await expect(question).toHaveCSS("direction", "rtl");
+    await expect(question).not.toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByRole("form").getByRole("alert")).toHaveCount(0);
+    await checkDecisionLayout(page);
     await expectNoSeriousA11yViolations(page);
     await page.getByRole("button", { name: "إرسال السؤال" }).press("Enter");
     await expect(page.getByRole("heading", { name: "تم إرسال سؤالك إلى مكتب الإدارة." })).toBeFocused();
     await expect(page.getByText("هل يمكن دفع الإيجار على أربع دفعات؟")).toBeVisible();
-    await fitsPhone(page);
+    await checkDecisionLayout(page);
     expect(await uses()).toBe(1);
     expect(await db.offer.count({ where: { id: offer.id, status: "SENT" } })).toBe(1);
   } finally {

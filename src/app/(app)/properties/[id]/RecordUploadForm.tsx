@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { RecordField, recordInputClass } from "@/components/record/kit";
 import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/uploadLimits";
@@ -10,6 +10,7 @@ import { DOCUMENT_KINDS } from "./UploadForm";
 /** The property file's upload form in the Record look. Same action and fields
  *  as UploadForm; the size check runs before the file leaves the browser. */
 export function RecordUploadForm({ scopeType, scopeId, back }: { scopeType: string; scopeId: string; back: string }) {
+  const errorId = useId();
   const [sizeError, setSizeError] = useState<string | null>(null);
 
   function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -24,8 +25,16 @@ export function RecordUploadForm({ scopeType, scopeId, back }: { scopeType: stri
       <input type="hidden" name="scopeType" value={scopeType} />
       <input type="hidden" name="scopeId" value={scopeId} />
       <input type="hidden" name="back" value={back} />
-      <RecordField label="File" hint={`Up to ${MAX_UPLOAD_LABEL} per file.`} className="min-w-[16rem]">
-        <input type="file" name="file" required onChange={onFileChange} className="block text-[13.5px] text-ink" />
+      <RecordField label="File" hint={`Up to ${MAX_UPLOAD_LABEL} per file.`} className="w-full sm:w-auto sm:min-w-[16rem]">
+        <input
+          type="file"
+          name="file"
+          required
+          onChange={onFileChange}
+          aria-invalid={!!sizeError}
+          aria-describedby={sizeError ? errorId : undefined}
+          className="block w-full min-w-0 text-[13.5px] text-ink max-sm:file:min-h-11"
+        />
       </RecordField>
       <RecordField label="Kind" className="w-56">
         <select name="kind" className={recordInputClass} defaultValue={DOCUMENT_KINDS[0]}>
@@ -40,7 +49,7 @@ export function RecordUploadForm({ scopeType, scopeId, back }: { scopeType: stri
         Upload
       </RecordSubmitButton>
       {sizeError && (
-        <p role="alert" className="basis-full text-[13px] text-gap">
+        <p id={errorId} role="alert" className="basis-full text-[13px] text-gap [overflow-wrap:anywhere]">
           {sizeError}
         </p>
       )}

@@ -17,6 +17,8 @@ type Options = {
   tenants: Option[];
 };
 
+type SetupError = { message: string; field?: "endDate" | "noticePeriodDays" };
+
 const steps = ["Property", "People", "Contract", "Review"];
 const titles = ["Property and client", "Landlord and tenant", "Dates and rent", "Review tenancy"];
 const inputClass = recordInputClass + " max-sm:h-11";
@@ -24,11 +26,19 @@ const grid = "grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2";
 const disclosure = "cursor-pointer py-3 text-sm font-medium text-ink";
 const subscribeToHydration = () => () => {};
 
-function Entry({ label, ...input }: InputHTMLAttributes<HTMLInputElement> & { label: string }) {
+function Entry({ label, party, error, ...input }: InputHTMLAttributes<HTMLInputElement> & {
+  label: string; party?: string; error?: SetupError | null;
+}) {
+  const invalid = !!error && input.name === error.field;
   return (
-    <RecordField label={label} required={input.required}>
-      <input {...input} className={inputClass} />
-    </RecordField>
+    <div className="min-w-0">
+      <RecordField label={label} required={input.required}>
+        <input {...input} aria-label={party ? party + " " + label : undefined}
+          aria-invalid={invalid || undefined} aria-describedby={invalid ? "contract-error" : input["aria-describedby"]}
+          className={inputClass} />
+      </RecordField>
+      {invalid && <p id="contract-error" role="alert" className="mt-1 text-sm text-gap">{error.message}</p>}
+    </div>
   );
 }
 
@@ -118,17 +128,17 @@ function PartyFields({ party, options }: { party: "Landlord" | "Tenant"; options
         <legend className="sr-only">New {role}</legend>
         <div className={grid}>
           <Entry label={party + " name"} name={prefix + "name"} required pattern=".*\S.*" />
-          <Entry label="Emirates ID" name={prefix + "emiratesId"} />
-          <Entry label="Email" name={prefix + "email"} type="email" />
-          <Entry label="Phone" name={prefix + "phone"} type="tel" />
+          <Entry label="Emirates ID" party={party} name={prefix + "emiratesId"} />
+          <Entry label="Email" party={party} name={prefix + "email"} type="email" />
+          <Entry label="Phone" party={party} name={prefix + "phone"} type="tel" />
         </div>
         <details className="mt-2">
           <summary className={disclosure}>{party} nationality and company details</summary>
           <div className={grid}>
-            <Entry label="Nationality" name={prefix + "nationality"} />
-            <Entry label="Company" name={prefix + "company"} />
-            <Entry label="Licence number" name={prefix + "licenseNo"} />
-            <Entry label="Licensing authority" name={prefix + "licensingAuthority"} />
+            <Entry label="Nationality" party={party} name={prefix + "nationality"} />
+            <Entry label="Company" party={party} name={prefix + "company"} />
+            <Entry label="Licence number" party={party} name={prefix + "licenseNo"} />
+            <Entry label="Licensing authority" party={party} name={prefix + "licensingAuthority"} />
           </div>
         </details>
       </fieldset>
@@ -136,21 +146,21 @@ function PartyFields({ party, options }: { party: "Landlord" | "Tenant"; options
   );
 }
 
-function ContractFields() {
+function ContractFields({ error }: { error: SetupError | null }) {
   return (
     <>
       <div className={grid}>
         <Entry label="Start date" name="startDate" type="date" required max="9999-12-31" />
-        <Entry label="End date" name="endDate" type="date" required max="9999-12-31" />
+        <Entry label="End date" name="endDate" error={error} type="date" required max="9999-12-31" />
         <Entry label="Annual rent (AED)" name="annualRent" type="number" min="0.01" max="9999999999.99" step="0.01" required />
-        <Entry label="Notice period (days)" name="noticePeriodDays" type="number" min="1" defaultValue="90" required />
+        <Entry label="Notice period (days)" name="noticePeriodDays" error={error} type="number" min="1" defaultValue="90" required />
         <Entry label="Ejari number" name="ejariNo" />
         <Entry label="Security deposit (AED)" name="depositAmount" type="number" min="0" max="9999999999.99" step="0.01" />
         <Entry label="Payment terms" name="paymentTermsNote" />
-        <Entry label="Number of cheques" name="chequeCount" type="number" min="0" max="12" />
+        <Entry label="Number of cheques" name="chequeCount" aria-describedby="cheque-guidance" type="number" min="0" max="12" />
       </div>
       <SheetNote className="mt-3">
-        Leave the count blank for no schedule, or enter up to 12 cheques to split the annual rent evenly across the term.
+        <span id="cheque-guidance">Leave the count blank for no schedule, or enter up to 12 cheques to split the annual rent evenly across the term.</span>
       </SheetNote>
     </>
   );
@@ -194,7 +204,9 @@ function Review({ data, options }: { data: FormData; options: Options }) {
 export function OnboardingForm(options: Options) {
   const [step, setStep] = useState(0);
   const [review, setReview] = useState<FormData>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<SetupError | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const saveErrorRef = useRef<HTMLParagraphElement>(null);
   const [saving, startTransition] = useTransition();
   const [saved, setSaved] = useState(false);
   const pending = saving || saved;
@@ -206,8 +218,15 @@ export function OnboardingForm(options: Options) {
     previous.current = step;
   }, [step]);
 
+  // Wait for the controls to re-enable after a failed save before moving focus.
+  useEffect(() => {
+    if (!error || pending) return;
+    if (error.field) formRef.current?.querySelector<HTMLInputElement>(`[name="${error.field}"]`)?.focus();
+    else saveErrorRef.current?.focus();
+  }, [error, pending]);
+
   function goTo(next: number) {
-    setError("");
+    setError(null);
     setStep(next);
   }
 
@@ -215,7 +234,7 @@ export function OnboardingForm(options: Options) {
     event.preventDefault();
     if (pending || !ready) return;
     if (step === 3 && review) {
-      setError("");
+      setError(null);
       startTransition(async () => {
         try {
           const result = await onboardTenancyAction(review);
@@ -224,10 +243,10 @@ export function OnboardingForm(options: Options) {
             window.location.replace(result.path);
             return;
           }
-          setError(result.error);
+          setError({ message: result.error });
         } catch (err) {
           unstable_rethrow(err);
-          setError("Couldn’t confirm the save. Check the property file before trying again.");
+          setError({ message: "Couldn’t confirm the save. Check the property file before trying again." });
         }
       });
       return;
@@ -244,12 +263,12 @@ export function OnboardingForm(options: Options) {
       const data = new FormData(form);
       const end = new Date(String(data.get("endDate")));
       if (!(end > new Date(String(data.get("startDate"))))) {
-        setError("Enter an end date after the start date.");
+        setError({ field: "endDate", message: "Enter an end date after the start date." });
         return;
       }
       const days = Number(data.get("noticePeriodDays"));
       if (!Number.isInteger(days) || days <= 0 || !Number.isFinite(noticeGate(end, days).date.getTime())) {
-        setError("Enter a valid notice period in whole days.");
+        setError({ field: "noticePeriodDays", message: "Enter a valid notice period in whole days." });
         return;
       }
       setReview(data);
@@ -259,7 +278,13 @@ export function OnboardingForm(options: Options) {
 
   return (
     <Sheet label="Tenancy setup">
-      <form method="post" noValidate onSubmit={advance} onChange={() => setError("")}>
+      <form ref={formRef} method="post" noValidate onSubmit={advance} onChange={(event) => {
+        if (!error) return;
+        const name = event.target.getAttribute("name");
+        if (!error.field || name === error.field || name === "endDate" || (name === "startDate" && error.field === "endDate")) {
+          setError(null);
+        }
+      }}>
         <input type="hidden" name="workspaceId" value={options.workspaceId} />
         <fieldset disabled={!ready || pending} className="min-w-0">
           <legend className="sr-only">Tenancy details</legend>
@@ -287,10 +312,14 @@ export function OnboardingForm(options: Options) {
             <PartyFields party="Tenant" options={options.tenants} />
           </fieldset>
           <fieldset data-step hidden={step !== 2} className="min-w-0">
-            <ContractFields />
+            <ContractFields error={error} />
           </fieldset>
           {step === 3 && review && <Review data={review} options={options} />}
-          {error && <p role="alert" className="mt-4 text-sm font-medium text-gap">{error}</p>}
+          {error && !error.field && (
+            <p ref={saveErrorRef} role="alert" tabIndex={-1} className="mt-4 scroll-mt-24 text-sm font-medium text-gap [overflow-wrap:anywhere]">
+              {error.message}
+            </p>
+          )}
           <div className="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-rule pt-4">
             {step > 0 && <RecordButton variant="secondary" className="mr-auto" onClick={() => goTo(step - 1)}>Back</RecordButton>}
             <RecordButton type="submit">
@@ -298,6 +327,7 @@ export function OnboardingForm(options: Options) {
             </RecordButton>
           </div>
         </fieldset>
+        <p role="status" className="sr-only">{saved ? "Tenancy created. Opening the property file." : saving ? "Creating tenancy…" : ""}</p>
       </form>
     </Sheet>
   );

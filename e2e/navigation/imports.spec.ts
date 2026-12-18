@@ -18,9 +18,20 @@ test("imports offers manual and CSV paths, then labels synthetic extraction", as
 });
 
 test("CSV review keeps conflicts visible and rollback requires a separate confirmation", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
   await page.goto("/imports");
+  const file = page.getByLabel("CSV file");
+  await expect(file).toHaveAccessibleDescription(/one tenancy per row/);
+  const templateLink = page.getByRole("link", { name: "Download CSV template" });
+  await expect(templateLink).toBeVisible();
+  await templateLink.focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByText("View column names")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("noticePeriodDays", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   const download = page.waitForEvent("download");
-  await page.getByRole("link", { name: "Download CSV template" }).click();
+  await templateLink.click();
   const template = await download;
   expect(template.suggestedFilename()).toBe("seneschal-tenancies.csv");
   const { readFile } = await import("node:fs/promises");
@@ -31,12 +42,12 @@ test("CSV review keeps conflicts visible and rollback requires a separate confir
     header,
     `Dubai Marina,Tower,${unit},,2027-01-01,2027-12-31,74000`,
     `Dubai Marina,Tower,${unit},,2027-01-01,2027-12-31,74000`,
-    "Business Bay,Tower,16,,2027-01-01,2027-12-31,invalid",
+    `Business Bay,${"Tower".repeat(18)},16,,2027-01-01,2027-12-31,${"invalid".repeat(10)}`,
   ].join("\r\n");
-  await page.getByLabel("CSV file").setInputFiles({
+  await file.setInputFiles({
     name: "leases.csv", mimeType: "text/csv", buffer: Buffer.from(csv),
   });
-  await page.getByRole("button", { name: "Upload CSV" }).click();
+  await page.getByRole("button", { name: "Upload CSV" }).press("Enter");
   const conflicts = page.getByRole("region", { name: "Conflicts" });
   await expect(conflicts.getByRole("listitem")).toHaveCount(2);
   await expect(conflicts).toContainText("Overlapping tenancy dates");
@@ -49,16 +60,26 @@ test("CSV review keeps conflicts visible and rollback requires a separate confir
     expect(await submit.evaluate((button) => button.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
   }
   await expectNoSeriousA11yViolations(page);
-  await submit.click();
+  await conflicts.getByRole("link", { name: "Jump to 1 ready row" }).press("Enter");
+  await expect(page.getByText("Ready to import", { exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(submit).toBeFocused();
+  await page.keyboard.press("Enter");
   const review = page.getByRole("link", { name: "Review rollback" });
   await expect(review).toBeVisible();
-  await review.click();
+  await review.press("Enter");
   const confirmation = page.getByRole("button", { name: "Confirm rollback" });
   await expect(confirmation).toBeVisible();
+  await expect(page.locator("#rollback-review")).toBeFocused();
   await expect(page.getByText("Tenancies to archive").locator("..")).toContainText("1");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(430);
-  await page.getByRole("link", { name: "Cancel", exact: true }).click();
+  for (const width of [430, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    expect(await confirmation.evaluate((button) => button.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  }
+  await page.getByRole("link", { name: "Cancel", exact: true }).press("Enter");
   await expect(confirmation).toHaveCount(0);
+  await expect(review).toBeFocused();
   await page.reload();
   await expect(page.getByText("Committed", { exact: true })).toBeVisible();
   await review.click();

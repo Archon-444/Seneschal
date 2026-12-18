@@ -66,9 +66,9 @@ export function LinkShell({ lang, children, decision = false }: { lang: LinkLang
   const rtl = lang === "ar";
   return (
     <div lang={rtl ? "ar" : "en"} dir={rtl ? "rtl" : "ltr"} className={rtl ? AR : ""}>
-      <header className={`mx-auto flex items-center justify-between px-4 pt-5 pb-3 ${width}`}>
+      <header className={`mx-auto flex flex-wrap items-center justify-between gap-y-2 px-4 pt-5 pb-3 ${width}`}>
         {decision ? (
-          <span className="flex items-center gap-1 font-slab text-xl font-bold tracking-tight" dir="ltr">
+          <span className="flex items-center gap-1 font-slab text-xl font-bold tracking-tight" dir="ltr" lang="en">
             <Logo decorative className="size-6" />
             {COPY.brand.en}
           </span>
@@ -87,14 +87,16 @@ function LanguageSwitch({ lang }: { lang: LinkLang }) {
     { value: "ar", label: <span lang="ar" className={AR}>عربي</span>, name: "العربية" },
   ];
   return (
-    <nav aria-label={`${COPY.language.en} · ${COPY.language.ar}`} className="flex overflow-hidden rounded-md border border-sheet-line bg-white text-sm" dir="ltr">
+    <nav aria-label={lang === "both" ? `${COPY.language.en} · ${COPY.language.ar}` : COPY.language[lang]}
+      className="flex rounded-md border border-sheet-line bg-white text-sm" dir="ltr">
       {options.map((o) => (
         <a
           key={o.value}
           href={o.value === "both" ? "?" : `?lang=${o.value}`}
           aria-label={o.name}
-          aria-current={lang === o.value ? "true" : undefined}
-          className={`flex min-h-11 items-center px-3 ${lang === o.value ? "bg-ink text-white" : "text-ink-soft hover:bg-desk"}`}
+          lang={o.value === "ar" ? "ar" : "en"}
+          aria-current={lang === o.value ? "page" : undefined}
+          className={`relative flex min-h-11 min-w-11 items-center justify-center px-2 first:rounded-s-md last:rounded-e-md focus-visible:z-10 sm:px-3 ${lang === o.value ? "bg-ink text-white" : "text-ink-soft hover:bg-desk"}`}
         >
           {o.label}
         </a>
@@ -183,9 +185,9 @@ export function FieldLabel({ pair, lang, htmlFor }: { pair: Pair; lang: LinkLang
 }
 
 /** An error in the page's language(s). */
-export function LinkError({ pair, lang }: { pair: Pair; lang: LinkLang }) {
+export function LinkError({ pair, lang, id }: { pair: Pair; lang: LinkLang; id?: string }) {
   return (
-    <div role="alert" className="rounded-md bg-gap-tint px-3 py-2 text-sm text-gap">
+    <div id={id} role="alert" tabIndex={id ? -1 : undefined} className="scroll-mt-4 rounded-md bg-gap-tint px-3 py-2 text-sm text-gap">
       <Bi pair={pair} lang={lang} />
     </div>
   );
@@ -205,8 +207,14 @@ export function ConfirmTerms({ summary, lang }: { summary: DecisionSummary; lang
     <div className="space-y-1 border-s-2 border-seal bg-desk/60 px-3 py-2 text-sm [overflow-wrap:anywhere]">
       <p><bdi>{summary.unit}</bdi></p>
       <p className="flex flex-wrap items-baseline justify-between gap-x-2 font-semibold">
-        <bdi className="figure text-lg">{formatAed(summary.annualRent, valueLocale(lang))}</bdi>
-        <bdi className="figure">v{summary.version}</bdi>
+        <span>
+          <span className="sr-only"><Bi pair={COPY.proposedRent} lang={lang} /> </span>
+          <bdi className="figure text-lg">{formatAed(summary.annualRent, valueLocale(lang))}</bdi>
+        </span>
+        <span>
+          <span className="sr-only"><Bi pair={COPY.version} lang={lang} /> </span>
+          <bdi className="figure">v{summary.version}</bdi>
+        </span>
       </p>
       <p className="figure">{summary.term}</p>
       <p dir="auto">{summary.payment}</p>

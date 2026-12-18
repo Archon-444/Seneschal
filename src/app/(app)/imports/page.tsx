@@ -38,8 +38,10 @@ export default async function ImportsPage({ searchParams }: { searchParams: Prom
             </a>
           }>CSV import</SheetHeading>
           <SheetNote>
-            Enter one tenancy per row. Include the community, start date, end date and annual rent in AED.
-            Use <span className="figure">YYYY-MM-DD</span> for dates and omit thousands separators.
+            <span id="csv-guidance">
+              Enter one tenancy per row. Include the community, start date, end date and annual rent in AED.
+              Use <span className="figure">YYYY-MM-DD</span> for dates and omit thousands separators.
+            </span>
           </SheetNote>
           <details className="mb-3 text-[13px] text-ink-soft">
             <summary className="cursor-pointer py-3 font-medium text-ink">View column names</summary>
@@ -50,12 +52,15 @@ export default async function ImportsPage({ searchParams }: { searchParams: Prom
             </div>
           </details>
           {issue === "empty" && (
-            <Callout role="status" tone="gap">Choose a CSV with a header and at least one tenancy. No batch was created.</Callout>
+            <Callout role="status" tone="gap">
+              <span id="csv-empty">Choose a CSV with a header and at least one tenancy. No batch was created.</span>
+            </Callout>
           )}
           <RecordActionForm replace={false} save={importCsvAction} className="flex flex-wrap items-end gap-3 border-t border-rule pt-4">
             <label className="flex min-w-0 max-w-full flex-[1_1_15rem] flex-col gap-1 text-[13px] font-medium">
               CSV file
               <input type="file" name="file" accept=".csv,text/csv" required
+                aria-describedby={issue === "empty" ? "csv-empty csv-guidance" : "csv-guidance"}
                 className="block min-h-11 w-full min-w-0 max-w-full text-sm font-normal text-ink-soft file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-md file:border file:border-sheet-line file:bg-white file:px-3 file:text-ink sm:min-h-9 sm:file:min-h-9" />
             </label>
             <RecordSubmitButton pendingLabel="Reading CSV…">Upload CSV</RecordSubmitButton>

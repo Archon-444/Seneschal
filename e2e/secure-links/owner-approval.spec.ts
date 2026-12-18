@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { readManifest } from "../fixtures/manifest";
+import { checkDecisionLayout } from "./decision-layout";
+import { expectNoSeriousA11yViolations } from "../fixtures/a11y";
 import { authState } from "../fixtures/paths";
 
 test("owner signs the current offer and the operator sees the receipt on return", async ({ browser, baseURL }) => {
@@ -19,9 +21,22 @@ test("owner signs the current offer and the operator sees the receipt on return"
   await expect(signedOut.locator('[lang="ar"][dir="rtl"]').first()).toBeVisible();
   await expect(signedOut.getByRole("heading", { name: "موافقة المالك" })).toBeVisible();
   await expect(signedOut.getByText("التغيّر في الإيجار السنوي")).toBeVisible();
-  expect(await signedOut.locator("main").evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
-
-  await signedOut.getByRole("link", { name: "English and Arabic" }).click();
+  await checkDecisionLayout(signedOut);
+  await expect(signedOut.getByRole("main")).toHaveCSS("direction", "rtl");
+  const ar = signedOut.getByRole("link", { name: "العربية" });
+  await expect(ar).toHaveAttribute("aria-current", "page");
+  await expect(ar).toHaveAttribute("lang", "ar");
+  const both = signedOut.getByRole("link", { name: "English and Arabic" });
+  await both.focus();
+  await signedOut.keyboard.press("Tab");
+  await expect(signedOut.getByRole("link", { name: "English", exact: true })).toBeFocused();
+  await signedOut.keyboard.press("Tab");
+  await expect(ar).toBeFocused();
+  await expect(signedOut.getByRole("button", { name: "الموافقة على هذه الشروط" })).toBeEnabled();
+  await signedOut.keyboard.press("Tab");
+  await expect(signedOut.getByRole("button", { name: "الموافقة على هذه الشروط" })).toBeFocused();
+  await expectNoSeriousA11yViolations(signedOut);
+  await both.press("Enter");
   await expect(signedOut.getByText("Annual rent when the case opened")).toBeVisible();
   await expect(signedOut.getByText("Proposed annual rent")).toBeVisible();
   await expect(signedOut.getByText("Annual rent change")).toBeVisible();
@@ -30,12 +45,24 @@ test("owner signs the current offer and the operator sees the receipt on return"
   await expect(reject).toBeEnabled();
   await reject.press("Enter");
   await expect(signedOut.getByRole("heading", { name: /Reject these terms/ })).toBeFocused();
-  await expect(signedOut.getByRole("button", { name: /Confirm rejection/ })).toBeVisible();
-  await signedOut.getByRole("button", { name: /Back/ }).press("Enter");
+  await expect(signedOut.getByRole("form", { name: /Reject these terms/ })).toHaveAccessibleDescription(/closes this link/);
+  await checkDecisionLayout(signedOut);
+  await signedOut.keyboard.press("Tab");
+  await expect(signedOut.getByRole("textbox", { name: /Note/ })).toBeFocused();
+  await signedOut.keyboard.press("Tab");
+  await expect(signedOut.getByRole("button", { name: /Confirm rejection/ })).toBeFocused();
+  await signedOut.keyboard.press("Tab");
+  await expect(signedOut.getByRole("button", { name: /Back/ })).toBeFocused();
+  await signedOut.keyboard.press("Enter");
   await expect(reject).toBeFocused();
-  await signedOut.locator('button[value="APPROVED"]').click();
-  await signedOut.getByRole("button", { name: /Confirm approval/ }).click();
-  await expect(signedOut.getByText("Your approval has been recorded.")).toBeVisible();
+  await signedOut.keyboard.press("Shift+Tab");
+  await expect(signedOut.getByRole("button", { name: /Approve these terms/ })).toBeFocused();
+  await signedOut.keyboard.press("Enter");
+  await signedOut.getByRole("button", { name: /Confirm approval/ }).press("Enter");
+  await expect(signedOut.getByRole("heading", { name: /Your approval has been recorded/ })).toBeFocused();
+  await checkDecisionLayout(signedOut);
+  await signedOut.keyboard.press("Tab");
+  await expect(signedOut.getByRole("button", { name: /Save receipt/ })).toBeFocused();
   const downloaded = signedOut.waitForEvent("download");
   await signedOut.getByRole("button", { name: /Save receipt/ }).click();
   const download = await downloaded;
