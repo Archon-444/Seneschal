@@ -33,7 +33,7 @@ export default async function ReportsPage() {
           {clients.length === 0 ? (
             <SheetNote>You need a client on file before you can generate a report.</SheetNote>
           ) : (
-            <RecordActionForm replace={false} save={generateReportAction} className="flex flex-wrap items-end gap-3">
+            <RecordActionForm replace={false} save={generateReportAction} checkHref="/reports" className="flex flex-wrap items-end gap-3">
               <RecordField label="Client" required className="w-full sm:max-w-md sm:flex-1">
                 <select name="clientPrincipalId" className={`${recordInputClass} max-sm:!h-11`} defaultValue={clients.length === 1 ? clients[0].id : ""} required>
                   <option value="" disabled>Select a client</option>

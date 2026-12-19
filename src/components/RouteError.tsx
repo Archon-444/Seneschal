@@ -1,40 +1,38 @@
 "use client";
 
-import { ErrorState } from "./ui";
+import { unstable_rethrow, useRouter } from "next/navigation";
+import { useEffect, useRef, useTransition } from "react";
+import { RecordButton } from "./record/kit";
+import { recordFontVariables } from "@/lib/recordFonts";
 
-/**
- * Shared body for every route `error.tsx` boundary.
- *
- * CRITICAL: re-throws Next's control-flow errors (redirect / notFound) before
- * rendering anything. Auth gates `redirect()` to /login and out-of-scope or
- * missing records `notFound()` — both work by throwing. If the boundary
- * rendered its fallback for those, an unauthenticated user would see a
- * "try again" card instead of being bounced to login, and a 404 (a scoping
- * signal) would become a catchable, retryable error. Only genuine failures
- * reach ErrorState. Implement this once here; every group's error.tsx delegates.
- */
-export function RouteError({
-  error,
-  reset,
-}: {
+export function RouteError({ error, reset }: {
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  const digest = error.digest ?? "";
-  if (
-    digest.startsWith("NEXT_REDIRECT") ||
-    digest.startsWith("NEXT_NOT_FOUND") ||
-    digest.startsWith("NEXT_HTTP_ERROR_FALLBACK")
-  ) {
-    throw error;
-  }
+  // A login redirect or a missing / out-of-scope record belongs to Next.
+  if (error.digest?.startsWith("NEXT_NOT_FOUND")) throw error;
+  unstable_rethrow(error);
+  return <LoadFailure reset={reset} />;
+}
+
+function LoadFailure({ reset }: { reset: () => void }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, []);
+
   return (
-    <div className="mx-auto max-w-2xl py-10">
-      <ErrorState
-        title="Something didn't load"
-        message="We hit an unexpected error loading this view. Your records are safe — try again."
-        onRetry={reset}
-      />
-    </div>
+    <section className={`${recordFontVariables} record mx-auto my-8 max-w-lg rounded-md border border-sheet-line bg-white p-5 text-ink sm:p-7`}>
+      <h1 ref={heading} tabIndex={-1} className="font-slab text-2xl font-semibold">This page couldn’t load</h1>
+      <p className="mt-2 text-sm leading-relaxed text-ink-soft">
+        Check your connection and reload the page. If you just submitted a change, check the record before submitting again.
+      </p>
+      <RecordButton className="mt-5" disabled={pending} aria-busy={pending} onClick={() => start(() => {
+        router.refresh();
+        reset();
+      })}>
+        {pending ? "Reloading…" : "Reload page"}
+      </RecordButton>
+    </section>
   );
 }

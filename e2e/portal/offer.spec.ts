@@ -1,10 +1,40 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { expectNoSeriousA11yViolations } from "../fixtures/a11y";
 import { resetAndSeedE2E } from "../fixtures/globalSetup";
 import { readManifest } from "../fixtures/manifest";
 import { authState } from "../fixtures/paths";
 import { resolveE2eEnvironment } from "../fixtures/testEnvironment";
+
+// Hold a signed-in write long enough to attempt a second submit. Abort the
+// request before it reaches the server so the same draft can be retried safely.
+async function interruptSave(page: Page, section: Locator, submit: Locator, pending: string) {
+  const target = "**/portal/tenancies/**";
+  let attempts = 0;
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  const intercept = async (route: Route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    attempts++;
+    await hold;
+    await route.abort("failed");
+  };
+  await page.route(target, intercept);
+  try {
+    await submit.press("Enter");
+    await expect(section.getByRole("status")).toHaveText(pending);
+    await expect(section.getByRole("button", { name: pending })).toBeDisabled();
+    await expect.poll(() => attempts).toBe(1);
+    await section.locator("form").evaluate((form) => (form as HTMLFormElement).requestSubmit());
+    release();
+    await expect(section.getByRole("alert")).toBeFocused();
+    await expect(submit).toBeEnabled();
+    expect(attempts).toBe(1);
+  } finally {
+    release();
+    await page.unroute(target, intercept);
+  }
+}
 
 test("signed-in tenant can review, cancel, ask, and counter an issued proposal on a phone", async ({ browser, baseURL }) => {
   const origin = baseURL ?? "http://127.0.0.1:3000";
@@ -26,12 +56,17 @@ test("signed-in tenant can review, cancel, ask, and counter an issued proposal o
     await expect(proposal.getByRole("heading", { name: "Accept offer" })).toBeFocused();
     await expect(button("Confirm acceptance")).toBeVisible();
     await expect(proposal).toContainText("AED 84,000");
+    await interruptSave(page, proposal, button("Confirm acceptance"), "Recording acceptance…");
+    await expect(proposal.getByRole("alert")).toContainText("Check the current proposal");
     await button("Cancel").press("Enter");
     await expect(button("Accept offer")).toBeFocused();
     expect(await db.offer.count({ where: { workspaceId, tenancyId, status: "ACCEPTED" } })).toBe(0);
 
     await button("Ask a question").click();
     await proposal.getByLabel("Your question").fill("Can the instalments be equal?");
+    await interruptSave(page, proposal, button("Send question"), "Sending question…");
+    await expect(proposal.getByRole("alert")).toContainText("Check with management");
+    await expect(proposal.getByLabel("Your question")).toHaveValue("Can the instalments be equal?");
     await button("Send question").click();
     await expect(proposal.getByRole("status")).toContainText("Question recorded");
     await expect(proposal.getByRole("status")).toBeFocused();
@@ -50,6 +85,13 @@ test("signed-in tenant can review, cancel, ask, and counter an issued proposal o
     await expect(proposal.getByRole("alert")).toBeFocused();
     await expect(proposal.getByLabel("Annual rent (AED)")).toHaveValue("82000");
     await proposal.getByLabel("Payment schedule").fill("3 cheques");
+    await interruptSave(page, proposal, button("Send counteroffer"), "Sending counteroffer…");
+    await expect(proposal.getByRole("alert")).toContainText("Check the current proposal");
+    await expect(proposal.getByRole("link", { name: "Check proposal in a new tab" }))
+      .toHaveAttribute("href", `/portal/tenancies/${tenancyId}#renewal`);
+    await expect(proposal.getByLabel("Annual rent (AED)")).toHaveValue("82000");
+    await expect(proposal.getByLabel("Payment schedule")).toHaveValue("3 cheques");
+    expect(await db.offer.count({ where: { workspaceId, tenancyId, party: "TENANT" } })).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await expectNoSeriousA11yViolations(page);
     await button("Send counteroffer").click();
@@ -63,7 +105,15 @@ test("signed-in tenant can review, cancel, ask, and counter an issued proposal o
     await expect(file).toHaveAccessibleDescription(/Choose a non-empty file/);
     await expect(page.getByRole("button", { name: "Upload document" })).toBeDisabled();
     await file.setInputFiles({ name: "lease-note.txt", mimeType: "text/plain", buffer: Buffer.from("Sample tenancy note") });
-    await page.getByRole("button", { name: "Upload document" }).click();
+    const documents = page.getByRole("region", { name: "Documents", exact: true });
+    const upload = documents.getByRole("button", { name: "Upload document" });
+    await interruptSave(page, documents, upload, "Uploading document…");
+    await expect(documents.getByRole("alert")).toContainText("Check the document list");
+    await expect(documents.getByRole("link", { name: "Check documents in a new tab" }))
+      .toHaveAttribute("href", `/portal/tenancies/${tenancyId}#documents`);
+    await expect(file).toHaveValue(/lease-note\.txt$/);
+    await expect(documents.getByRole("link", { name: /lease-note.txt/ })).toHaveCount(0);
+    await upload.click();
     await expect(page.getByRole("link", { name: /lease-note.txt/ })).toBeVisible();
     await expect(page.locator("#documents")).toBeFocused();
     await page.reload();

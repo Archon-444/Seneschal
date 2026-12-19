@@ -47,6 +47,38 @@ test("a checked tenant address permits one keyboard resend after permanent failu
     await expect(resend).toBeDisabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await expectNoSeriousA11yViolations(page);
+    // Interrupt before dispatch. Only a refreshed record can establish that
+    // the original failure is still eligible for a replacement.
+    let posts = 0;
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    await page.route((url) => url.pathname === `/renewals/${tenancyId}`, async (route) => {
+      if (route.request().method() === "POST" && ++posts === 1) {
+        await hold;
+        return route.abort("failed");
+      }
+      await route.continue();
+    });
+    await check.press("Space");
+    try {
+      await resend.press("Enter");
+      await expect(page.getByRole("button", { name: "Queuing…" })).toBeDisabled();
+      await expect(check).toBeDisabled();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => posts).toBe(1);
+    } finally {
+      release();
+    }
+    const issue = page.getByRole("alert").filter({ hasText: "Check Email attempts" });
+    await expect(issue).toBeFocused();
+    await expect(check).toBeChecked();
+    await expect(resend).toHaveCount(0);
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Refresh Terms" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(check).not.toBeChecked();
+    await expect(resend).toBeDisabled();
+    expect(posts).toBe(1);
     await check.press("Space");
     await expect(resend).toBeEnabled();
     await page.keyboard.press("Tab");
@@ -55,6 +87,7 @@ test("a checked tenant address permits one keyboard resend after permanent failu
 
     const summary = page.locator("summary").filter({ hasText: "Email attempts (2)" });
     await expect(summary).toBeVisible();
+    expect(posts).toBe(2);
     await expect(resend).toHaveCount(0);
     await summary.press("Enter");
     const history = page.locator("details[open]").filter({ has: summary });
@@ -68,6 +101,42 @@ test("a checked tenant address permits one keyboard resend after permanent failu
   } finally {
     await context.close();
     await db.$disconnect();
+    await resetAndSeedE2E(origin);
+  }
+});
+
+test("losing a confirmed owner request response requires checking the record before replacing a link", async ({ browser, baseURL }) => {
+  const origin = baseURL ?? "http://127.0.0.1:3000";
+  await resetAndSeedE2E(origin);
+  const { awaitingTenantTenancyId: tenancyId } = await readManifest();
+  const context = await browser.newContext({
+    baseURL: origin, storageState: authState.workspaceAdmin, viewport: { width: 320, height: 844 },
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(`/renewals/${tenancyId}?view=terms`);
+    let posts = 0;
+    await page.route((url) => url.pathname === `/renewals/${tenancyId}`, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      posts++;
+      // Let the local transaction commit, then discard the response.
+      await route.fetch();
+      await route.abort("failed");
+    });
+    const request = page.getByRole("button", { name: "Request owner sign-off" });
+    await request.click();
+    await expect(page.getByRole("alert").filter({ hasText: "Check the owner sign-off status" })).toBeFocused();
+    await expect(page.getByText("Owner sign-off · v1 · Unconfirmed")).toBeVisible();
+    await expect(request).toHaveCount(0);
+    await expect(page.locator("code").filter({ hasText: "/link/" })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await page.getByRole("button", { name: "Refresh Terms" }).click();
+    await expect(page.getByText("Owner sign-off · v1 · Pending")).toBeVisible();
+    await expect(page.getByText("Replace approval link", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cancel old link and replace" })).toBeHidden();
+    expect(posts).toBe(1);
+  } finally {
+    await context.close();
     await resetAndSeedE2E(origin);
   }
 });

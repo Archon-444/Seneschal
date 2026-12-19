@@ -1,8 +1,9 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { APPROVAL_COMMENT_MAX } from "@/lib/approvalLimits";
 import { COPY, errorPair, localesFor, type LinkLang, type Pair } from "@/lib/linkCopy";
+import { useDecision } from "./useDecision";
 import { formatAed } from "@/lib/money";
 import { formatDubaiDateTime } from "@/server/calculators/dates";
 import { decideApprovalAction, type ApprovalDecisionState } from "./actions";
@@ -30,7 +31,7 @@ const clientReady = () => true;
 const serverReady = () => false;
 
 export function ApprovalForm({ token, lang, summary }: { token: string; lang: LinkLang; summary: ApprovalSummary }) {
-  const [state, formAction, pending] = useActionState(
+  const [state, formAction, pending] = useDecision(
     decideApprovalAction,
     { status: "idle" } as ApprovalDecisionState,
   );
@@ -42,7 +43,7 @@ export function ApprovalForm({ token, lang, summary }: { token: string; lang: Li
   const lastChoice = useRef<Choice | null>(null);
   const ready = useSyncExternalStore(subscribeToHydration, clientReady, serverReady);
   useEffect(() => {
-    if (state.status === "error" && choice) form.current?.querySelector<HTMLElement>("#approval-error")?.focus();
+    if ((state.status === "error" || state.status === "unconfirmed") && choice) form.current?.querySelector<HTMLElement>("#approval-error")?.focus();
     else if (choice) heading.current?.focus();
     else if (lastChoice.current) choices.current?.querySelector<HTMLButtonElement>(`[value="${lastChoice.current}"]`)?.focus();
   }, [choice, state]);
@@ -124,7 +125,7 @@ export function ApprovalForm({ token, lang, summary }: { token: string; lang: Li
 
   const approving = choice === "APPROVED";
   return (
-    <form ref={form} action={formAction} className="space-y-4" aria-labelledby="approval-choice" aria-describedby="approval-decision-help" aria-busy={pending}>
+    <form ref={form} action={formAction} className="space-y-4" aria-labelledby="approval-choice" aria-describedby="approval-decision-help">
       <input type="hidden" name="token" value={token} />
       <h3 id="approval-choice" ref={heading} tabIndex={-1} className="scroll-mt-4 font-semibold">
         <Bi pair={approving ? COPY.approve : COPY.reject} lang={lang} />
@@ -138,9 +139,14 @@ export function ApprovalForm({ token, lang, summary }: { token: string; lang: Li
         <textarea id="approval-comment" name="comment" rows={3} maxLength={APPROVAL_COMMENT_MAX} className={linkInputClass}
           dir="auto" value={comments[choice]} onChange={(event) => setComments({ ...comments, [choice]: event.target.value })} readOnly={pending} />
       </div>
-      {state.status === "error" && <LinkError id="approval-error" pair={errorPair(state.message)} lang={lang} />}
+      {!pending && state.status === "unconfirmed" && <LinkError id="approval-error" pair={COPY.decisionUnconfirmed} lang={lang} />}
+      {!pending && state.status === "error" && <LinkError id="approval-error" pair={errorPair(state.message)} lang={lang} />}
       <div className="space-y-2.5">
-        <button type="submit" name="decision" value={choice} disabled={pending} className={primaryButtonClass}>
+        <p role="status" className="text-sm leading-relaxed text-ink-soft empty:sr-only">
+          {pending && <Bi pair={COPY.waitingForDecision} lang={lang} arClassName="mt-1" />}
+        </p>
+        <button type="submit" aria-busy={pending} aria-describedby={state.status === "unconfirmed" && !pending ? "approval-error" : undefined}
+          name="decision" value={choice} disabled={pending} className={primaryButtonClass}>
           <ButtonLabel pair={pending ? COPY.recording : approving ? COPY.confirmApprove : COPY.confirmReject} lang={lang} />
         </button>
         <button type="button" onClick={() => setChoice(null)} disabled={pending} className={secondaryButtonClass}>

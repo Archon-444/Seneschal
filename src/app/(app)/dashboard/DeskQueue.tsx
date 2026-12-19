@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Chip, Figure, RecordLinkButton, Sheet, SheetHeading, SheetNote } from "@/components/record/kit";
 import { formatDubaiDate } from "@/server/calculators/dates";
-import type { DeskEntry, DeskModel } from "@/server/services/desk";
+import type { DeskEntry, DeskFilter, DeskModel } from "@/server/services/desk";
 
 const SHOWN = 12;
 
@@ -111,12 +111,12 @@ function Preview({ entry, canReadProperties }: { entry: DeskEntry; canReadProper
   );
 }
 
-export function DeskQueue({ desk, heading, canReadProperties, canAssign, filtered }: {
+export function DeskQueue({ desk, heading, canReadProperties, canAssign, filter }: {
   desk: DeskModel;
   heading: string;
   canReadProperties: boolean;
   canAssign: boolean;
-  filtered: boolean;
+  filter: DeskFilter;
 }) {
   const groups = [
     { id: "needs-action", short: "Needs action", title: heading, items: desk.team, idle: { tone: "neutral", text: "Due" }, empty: "No steps are waiting in this view." },
@@ -138,10 +138,16 @@ export function DeskQueue({ desk, heading, canReadProperties, canAssign, filtere
   }
 
   if (!active) {
+    const filtered = filter !== "team";
     return (
       <Sheet label={heading}>
-        <SheetHeading>{filtered ? "No matching tasks" : "No outstanding tasks"}</SheetHeading>
-        <SheetNote>There are no steps, follow-ups or upcoming dates in this view.</SheetNote>
+        <SheetHeading>
+          {filter === "mine" ? "No tasks assigned to you" : filter === "unassigned" ? "No unassigned tasks" : "No outstanding tasks"}
+        </SheetHeading>
+        <SheetNote>
+          {filtered ? "Open the team view to see tasks across all assignments."
+            : "This view covers steps due now, outstanding replies and dates in the next 30 days."}
+        </SheetNote>
         {filtered && <RecordLinkButton className="mt-4" href="/dashboard">View team tasks</RecordLinkButton>}
         {filtered && canAssign && <Link className="ml-3 underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center" href="/members/assignments">Check assignments</Link>}
       </Sheet>

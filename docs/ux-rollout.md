@@ -1,6 +1,6 @@
 # Seneschal UX rollout
 
-Steps 1–6 are implemented on the Arch working branch for local review. Step 6 still needs physical device and language checks. The next development step is Step 7, starting with feedback during slow or interrupted saves.
+Steps 1–7 are implemented on the Arch working branch for local review. Step 8 is next. Physical device checks and native English and Arabic review from Step 6 remain open.
 
 ## 1. Establish the Arch visual language
 
@@ -86,9 +86,27 @@ Saving keeps focus on the button, announces progress and blocks repeated submiss
 
 ## 7. Polish feedback and transitions
 
-Match loading placeholders to the final layout, respect reduced motion and prevent repeat submissions while saving. Distinguish first-use guidance, empty search results and recoverable errors.
+### Waiting for a page
 
-**Check** under slow and interrupted connections. Keep entered values available, announce the outcome and offer a safe next step.
+Desk, Renewals, Properties, Payments and the portal name the page that is loading. Placeholders outline the list or form without showing figures or adding keyboard stops. The shimmer stops after two passes and stays off with reduced motion enabled. If a page fails to load, focus moves to the heading and **Reload page** requests fresh data.
+
+### Empty lists and search
+
+A new operator with setup access can start from the Desk checklist or onboard the first tenancy from Renewals or Payments. Read-only users see guidance within their permissions. When a filter hides every result, clearing it restores the full list. In Renewals this keeps the selected sort and display mode. **Retry search** keeps the query, returns focus to the search field and requests fresh results.
+
+### Saving and recovery
+
+An interrupted response can mean the server already saved a change. Renewal forms, CSV imports and document uploads show progress, prevent repeated submissions while waiting and keep the draft or file selection in the current tab if confirmation is lost. Use the record link in a separate tab to check what was saved before deciding whether to try again. Leaving or reloading the form can discard the draft. There is no offline storage or automatic retry.
+
+After an unconfirmed approval request or proposal resend, use **Refresh Terms** to check the current status. A pending request means the owner has yet to decide. Replacing a link cancels the previous one. If an action in a confirmation dialog loses its reply, reload and check the record before making another change.
+
+The signed-in tenancy and secure links give feedback for decisions and uploads. Secure links show the guidance in the selected language. A receipt follows a confirmed response.
+
+### Verification
+
+- In local Chromium, delay Desk, Renewals, Properties and a renewal case at 320, 390 and 430 CSS pixels. Check the loading announcement, page width, reduced motion and keyboard order.
+- In `e2e/navigation`, check both administrator and auditor lists. Interrupt search, an index save, a CSV import and a property upload. Verify the entries, selected tenancy and destination of each recovery link.
+- In `e2e/renewals`, drop the response after the server creates the owner request. Refresh Terms and verify a single pending request. Also interrupt a resend before it reaches the server. Use `e2e/accessibility`, `e2e/portal` and `e2e/secure-links` to check dialog recovery, repeated input, retained files and decision feedback.
 
 ## 8. Validate with real users
 

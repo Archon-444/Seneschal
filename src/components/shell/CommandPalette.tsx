@@ -19,6 +19,7 @@ export function CommandPalette({ search }: { search: (q: string) => Promise<Sear
   const router = useRouter();
   const [q, setQ] = useState("");
   const [response, setResponse] = useState<{ query: string; hits: SearchHit[]; failed?: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [active, setActive] = useState(0);
   const query = q.trim();
   // A new search must never let Enter open a previous result, even while
@@ -29,7 +30,7 @@ export function CommandPalette({ search }: { search: (q: string) => Promise<Sear
   const activeId = current ? `${listId}-${active}` : undefined;
   const status = query.length < 2 ? "Type at least two characters to search."
     : !result ? "Searching…"
-    : result.failed ? "Search is unavailable. Please try again."
+    : result.failed ? "Search is unavailable."
     : hits.length ? `${hits.length} result${hits.length === 1 ? "" : "s"}`
     : `No matches for “${query}”.`;
 
@@ -70,7 +71,7 @@ export function CommandPalette({ search }: { search: (q: string) => Promise<Sear
       ignore = true;
       clearTimeout(timer);
     };
-  }, [query, search]);
+  }, [query, search, attempt]);
 
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
@@ -189,7 +190,16 @@ export function CommandPalette({ search }: { search: (q: string) => Promise<Sear
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-sheet-line px-4 py-3 text-xs text-ink-soft">
           <span id={`${listId}-status`} role="status" className="max-h-16 overflow-y-auto [overflow-wrap:anywhere]">{status}</span>
-          <span aria-hidden className="hidden sm:inline">↑↓ navigate · Enter to open · Esc to close</span>
+          {result?.failed ? (
+            <button type="button" className="min-h-11 rounded border border-sheet-line px-3 text-sm font-medium text-ink hover:bg-desk"
+              onClick={() => {
+                setResponse(null);
+                setAttempt((value) => value + 1);
+                inputRef.current?.focus();
+              }}>
+              Retry search
+            </button>
+          ) : <span aria-hidden className="hidden sm:inline">↑↓ navigate · Enter to open · Esc to close</span>}
         </div>
       </dialog>
     </>

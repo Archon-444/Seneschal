@@ -1,9 +1,5 @@
-import { SkeletonPage, SkeletonTable } from "@/components/Skeleton";
+import { SkeletonPage } from "@/components/Skeleton";
 
 export default function Loading() {
-  return (
-    <SkeletonPage kpis={false}>
-      <SkeletonTable rows={8} cols={6} />
-    </SkeletonPage>
-  );
+  return <SkeletonPage layout="payments" label="Loading the payment register…" />;
 }

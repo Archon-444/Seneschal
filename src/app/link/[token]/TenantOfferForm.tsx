@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { startTransition, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { COPY, errorPair, type LinkLang } from "@/lib/linkCopy";
+import { useDecision } from "./useDecision";
 import { formatAed } from "@/lib/money";
 import { formatDubaiDateTime } from "@/server/calculators/dates";
 import { respondToOfferAction, type OfferResponseState } from "./actions";
@@ -17,7 +18,7 @@ const submit = { ACCEPT: COPY.confirmAccept, COUNTER: COPY.sendCounter, ASK: COP
 const subscribeToHydration = () => () => {};
 
 export function TenantOfferForm({ token, lang, summary }: { token: string; lang: LinkLang; summary: DecisionSummary }) {
-  const [state, formAction, pending] = useActionState(respondToOfferAction, { status: "idle" } as OfferResponseState);
+  const [state, formAction, pending] = useDecision(respondToOfferAction, { status: "idle" } as OfferResponseState);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [rent, setRent] = useState("");
   const [schedule, setSchedule] = useState("");
@@ -98,11 +99,19 @@ export function TenantOfferForm({ token, lang, summary }: { token: string; lang:
     );
   }
 
-  const responseError = state.status === "error" && state.action === answer ? state.message : null;
+  function respond(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !ready) return;
+    // Keep the optional consent box in sync with the draft after an interruption.
+    const data = new FormData(event.currentTarget);
+    startTransition(() => formAction(data));
+  }
+
+  const responseError = !pending && state.status === "error" && state.action === answer ? state.message : null;
   const needsQuestion = responseError === COPY.questionRequired.en && !question.trim();
   const formError = responseError === COPY.questionRequired.en ? null : responseError;
   return (
-    <form ref={form} action={formAction} className="space-y-4" aria-busy={pending}
+    <form ref={form} method="post" onSubmit={respond} className="space-y-4"
       aria-labelledby="offer-choice" aria-describedby="offer-help">
       <input type="hidden" name="token" value={token} />
       <input type="hidden" name="lang" value={lang} />
@@ -141,9 +150,14 @@ export function TenantOfferForm({ token, lang, summary }: { token: string; lang:
           checked={optIn} onChange={(event) => setOptIn(event.target.checked)} />
         <span><Bi pair={COPY.whatsappOptIn} lang={lang} /></span>
       </label>
+      {!pending && state.status === "unconfirmed" && <LinkError id="offer-error" pair={COPY.decisionUnconfirmed} lang={lang} />}
       {formError && <LinkError id="offer-error" pair={errorPair(formError)} lang={lang} />}
       <div className="space-y-2.5">
-        <button type="submit" disabled={pending} className={primaryButtonClass}>
+        <p role="status" className="text-sm leading-relaxed text-ink-soft empty:sr-only">
+          {pending && <Bi pair={COPY.waitingForDecision} lang={lang} arClassName="mt-1" />}
+        </p>
+        <button type="submit" aria-busy={pending} aria-describedby={state.status === "unconfirmed" && !pending ? "offer-error" : undefined}
+          disabled={pending} className={primaryButtonClass}>
           <ButtonLabel pair={pending ? COPY.sending : submit[answer]} lang={lang} />
         </button>
         <button type="button" onClick={() => setAnswer(null)} disabled={pending} className={secondaryButtonClass}>

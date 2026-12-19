@@ -1,10 +1,16 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
-import { Button, Card, Field, inputClass } from "@/components/ui";
+import { unstable_rethrow } from "next/navigation";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { Button, Field, inputClass } from "@/components/ui";
 import { RecordButton, RecordField, recordInputClass } from "@/components/record/kit";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/uploadLimits";
 import { uploadDocumentWithFeedbackAction } from "../../actions";
+
+const subscribeToHydration = () => () => {};
+type UploadState =
+  | { status: "idle" | "uploading" | "opening" | "saved" | "uncertain" }
+  | { status: "invalid"; message: string };
 
 export const DOCUMENT_KINDS = [
   "TENANCY_CONTRACT",
@@ -38,53 +44,104 @@ export function UploadForm({
   defaultKind?: string;
   extractLimitMb?: number;
 }) {
-  const [state, action, pending] = useActionState(uploadDocumentWithFeedbackAction, {});
-  useEffect(() => {
-    if (state.path) window.location.assign(state.path);
-  }, [state.path]);
+  const [state, setState] = useState<UploadState>({ status: "idle" });
+  const ready = useSyncExternalStore(subscribeToHydration, () => true, () => false);
+  const pending = state.status === "uploading" || state.status === "opening";
+  const errorId = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
   const maxBytes = extractLimitMb ? extractLimitMb * 1024 * 1024 : MAX_UPLOAD_BYTES;
   const maxLabel = extractLimitMb ? `${extractLimitMb} MB` : MAX_UPLOAD_LABEL;
-  const [sizeError, setSizeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const input = fileInput.current;
+    if (state.status === "invalid" && (document.activeElement === document.body || input?.form?.contains(document.activeElement))) {
+      input?.focus();
+    }
+  }, [state]);
 
   function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    setSizeError(
-      file && file.size > maxBytes
-        ? `${file.name} is larger than ${maxLabel}. Choose a smaller file.`
-        : null,
-    );
+    setState(file && file.size > maxBytes
+      ? { status: "invalid", message: `${file.name} is larger than ${maxLabel}. Choose a smaller file.` }
+      : { status: "idle" });
   }
 
-  if (state.path) return <p role="status">Opening document review…</p>;
+  // Native form actions reset file inputs even when the action returns an error.
+  // Keep the original selection until we have a confirmed upload.
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!ready || pending || state.status === "invalid") return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setState({ status: "uploading" });
+    try {
+      const result = await uploadDocumentWithFeedbackAction({}, data);
+      if (result.error) {
+        setState({ status: "invalid", message: result.error });
+      } else if (result.path) {
+        setState({ status: "opening" });
+        window.location.assign(result.path);
+      } else {
+        form.reset();
+        setState({ status: "saved" });
+      }
+    } catch (error) {
+      unstable_rethrow(error);
+      setState({ status: "uncertain" });
+    }
+  }
+
   const isImport = scopeType === "WORKSPACE" && extractDefault;
-  const UploadField = isImport ? RecordField : Field;
-  const Submit = isImport ? RecordButton : Button;
-  const form = (
-    <form action={action} className="flex min-w-0 flex-wrap items-end gap-4 [overflow-wrap:anywhere] [&>label]:min-w-0 [&>label]:max-w-full">
+  const isProperty = scopeType === "TENANCY" || scopeType === "PROPERTY";
+  const record = isImport || isProperty;
+  const UploadField = record ? RecordField : Field;
+  const Submit = record ? RecordButton : Button;
+  return (
+    <form method="post" onSubmit={submit} className="flex min-w-0 flex-wrap items-end gap-4 [overflow-wrap:anywhere] [&>label]:min-w-0 [&>label]:max-w-full">
       <input type="hidden" name="scopeType" value={scopeType} />
       <input type="hidden" name="scopeId" value={scopeId} />
-      <input type="hidden" name="back" value={back} />
-      <UploadField label="File" hint={`Up to ${maxLabel} per file.`}>
-        <input type="file" name="file" accept={extractLimitMb ? ".pdf,.jpg,.jpeg,.png,.webp" : undefined} required onChange={onFileChange} className={`block w-full min-w-0 max-w-full text-sm ${isImport ? "file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-md file:border file:border-sheet-line file:bg-white file:px-3 file:text-ink sm:file:min-h-9" : ""}`} />
+      <input type="hidden" name="back" value={back.split("?")[0]} />
+      <UploadField label="File" hint={`Up to ${maxLabel} per file.`} className={isProperty ? "w-full sm:w-auto sm:min-w-[16rem]" : undefined}>
+        <input ref={fileInput} type="file" name="file" accept={extractLimitMb ? ".pdf,.jpg,.jpeg,.png,.webp" : undefined} required
+          disabled={pending} onChange={onFileChange}
+          aria-invalid={state.status === "invalid" || undefined}
+          aria-describedby={state.status === "invalid" ? errorId : undefined}
+          className={`block w-full min-w-0 max-w-full text-sm ${record ? "file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-md file:border file:border-sheet-line file:bg-white file:px-3 file:text-ink sm:file:min-h-9" : ""}`} />
       </UploadField>
-      <UploadField label="Kind">
-        <select name="kind" className={`${isImport ? recordInputClass : inputClass} max-w-full`} defaultValue={defaultKind ?? DOCUMENT_KINDS[0]}>
+      <UploadField label="Kind" className={isProperty ? "w-56" : undefined}>
+        <select name="kind" disabled={pending} className={`${record ? recordInputClass : inputClass} max-w-full`} defaultValue={defaultKind ?? DOCUMENT_KINDS[0]}>
           {DOCUMENT_KINDS.map((k) => (
-            <option key={k} value={k}>{k.replace(/_/g, " ")}</option>
+            <option key={k} value={k}>{(isProperty ? k.toLowerCase() : k).replace(/_/g, " ")}</option>
           ))}
         </select>
       </UploadField>
       {extractDefault ? <input type="hidden" name="extract" value="yes" /> : allowExtract && (
         <label className="flex items-center gap-2 pb-2 text-sm text-navy-700">
-          <input type="checkbox" name="extract" value="yes" />
+          <input type="checkbox" name="extract" value="yes" disabled={pending} />
           Extract fields for review
         </label>
       )}
-      {(sizeError || state.error) && (
-        <p role="alert" className={`basis-full text-sm ${isImport ? "text-gap" : "text-red-700"}`}>{sizeError || state.error}</p>
+      <Submit type="submit" variant="secondary" disabled={!ready || state.status === "invalid"} aria-disabled={pending || undefined} aria-busy={pending}>
+        {state.status === "opening" ? "Opening review…" : pending ? "Uploading…" : extractDefault ? "Upload for review" : "Upload"}
+      </Submit>
+      <p role="status" className={state.status === "saved" ? "basis-full text-sm" : "sr-only"}>
+        {state.status === "uploading" && "Uploading document…"}
+        {state.status === "opening" && "Opening document review…"}
+        {state.status === "saved" && "Document uploaded."}
+      </p>
+      {(state.status === "invalid" || state.status === "uncertain") && (
+        <div id={errorId} role="alert" className={`basis-full text-sm ${record ? "text-gap" : "text-red-700"}`}>
+          {state.status === "invalid" ? state.message : (
+            <>
+              <p>We couldn’t confirm the upload. Check for the document before trying again.</p>
+              <a href={isProperty ? back : isImport ? "/imports" : "/vault"} target="_blank" rel="noopener noreferrer"
+                className="inline-flex min-h-11 items-center font-medium underline underline-offset-4">
+                {isProperty ? "Check documents" : isImport ? "Check imports" : "Check the document vault"} in a new tab
+              </a>
+            </>
+          )}
+        </div>
       )}
-      <Submit type="submit" variant="secondary" disabled={!!sizeError || pending}>{pending ? "Uploading…" : extractDefault ? "Upload for review" : "Upload"}</Submit>
     </form>
   );
-  return scopeType === "WORKSPACE" ? form : <Card className="min-w-0">{form}</Card>;
 }

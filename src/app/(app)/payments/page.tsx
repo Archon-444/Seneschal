@@ -1,6 +1,7 @@
 import { requireCtx } from "@/server/auth/request";
 import { listPayments } from "@/server/services/payments";
-import { RecordLinkButton, RecordScope, Sheet, SheetHeading, SheetNote } from "@/components/record/kit";
+import { recordButtonClass, RecordScope, Sheet, SheetHeading, SheetNote } from "@/components/record/kit";
+import { EmptyTenancyList } from "../_components/EmptyTenancyList";
 import { WorkspaceFilters, WorkspaceHeader } from "@/components/record/WorkspaceHeader";
 import { PaymentList, isProblemPayment } from "../_components/PortfolioList";
 
@@ -28,15 +29,17 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
       />
       {payments.length ? (
         <PaymentList payments={payments} from={problemOnly ? "problem" : "payments"} />
-      ) : (
+      ) : problemOnly ? (
         <Sheet>
-          <SheetHeading>{all.length ? "No late or bounced payments" : "No payment items yet"}</SheetHeading>
-          {all.length ? (
-            <RecordLinkButton href="/payments">Show all payments</RecordLinkButton>
-          ) : (
-            <SheetNote>Payment items appear here when a tenancy has a schedule on file.</SheetNote>
-          )}
+          <SheetHeading>No late or bounced payments</SheetHeading>
+          <SheetNote>
+            {all.length ? "No payments in this register are marked late or bounced."
+              : "There are no payments in this register yet. Clear the filter to see how schedules are added."}
+          </SheetNote>
+          <a href="/payments" className={recordButtonClass("secondary", "mt-4")}>Show all payments</a>
         </Sheet>
+      ) : (
+        <EmptyTenancyList ctx={ctx} kind="payments" />
       )}
     </RecordScope>
   );

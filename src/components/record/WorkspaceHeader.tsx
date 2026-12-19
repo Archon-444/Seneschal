@@ -28,7 +28,7 @@ export function WorkspaceFilters({ label, items }: {
           key={item.href}
           href={item.href}
           aria-current={item.active ? "page" : undefined}
-          className={`inline-flex min-h-11 items-center gap-1.5 border-b-[3px] text-[13px] sm:text-sm ${
+          className={`inline-flex min-h-11 min-w-11 items-center gap-1.5 border-b-[3px] text-[13px] sm:text-sm ${
             item.active ? "border-gold-500 font-semibold text-ink" : "border-transparent text-ink-soft hover:border-sheet-line hover:text-ink"
           }`}
         >

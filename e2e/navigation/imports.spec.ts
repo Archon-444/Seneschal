@@ -12,9 +12,65 @@ test("imports offers manual and CSV paths, then labels synthetic extraction", as
   await expect(page.getByRole("heading", { name: "Try extraction with a sample document" })).toBeVisible();
   const extract = page.getByRole("button", { name: "Upload for review" });
   const file = page.locator("form").filter({ has: extract }).locator('input[type="file"]');
+  await expect(extract).toBeEnabled();
+  await file.setInputFiles({ name: "unknown.pdf", mimeType: "application/pdf", buffer: Buffer.from("unknown") });
+  await extract.press("Enter");
+  await expect(file).toHaveAccessibleDescription(/Sample mode accepts only the supplied demo PDFs/);
+  await expect(file).toHaveValue(/unknown\.pdf$/);
+  await expect(file).toBeFocused();
+  await expect(extract).toBeDisabled();
   await file.setInputFiles("fixtures/pdf/fixture-1-contract-marina.pdf");
+  await expect(file).not.toHaveAttribute("aria-invalid", "true");
   await extract.click();
   await expect(page).toHaveURL(/\/imports\/review\//);
+});
+
+test("a delayed extraction keeps the file and kind after interruption and retries only on request", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/imports");
+  const kind = page.getByRole("combobox", { name: "Kind" });
+  const form = page.locator("form").filter({ has: kind });
+  const file = form.locator('input[type="file"]');
+  const submit = form.getByRole("button", { name: /Upload/ });
+  await expect(submit).toBeEnabled();
+  await kind.selectOption("EJARI_CERTIFICATE");
+  await file.setInputFiles("fixtures/pdf/fixture-3-ejari-certificate.pdf");
+
+  let attempts = 0;
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/imports", async (route) => {
+    if (route.request().method() === "POST" && ++attempts === 1) {
+      await hold;
+      return route.abort("failed");
+    }
+    await route.continue();
+  });
+  try {
+    await submit.press("Enter");
+    await expect(form.getByRole("status")).toHaveText("Uploading document…");
+    await expect(submit).toBeDisabled();
+    await expect(submit).toBeFocused();
+    await expect(file).toBeDisabled();
+    await expect(kind).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => attempts).toBe(1);
+  } finally {
+    release();
+  }
+  await expect(form.getByRole("alert")).toContainText("We couldn’t confirm the upload");
+  const check = form.getByRole("link", { name: "Check imports in a new tab" });
+  await expect(check).toHaveAttribute("href", "/imports");
+  await expect(check).toHaveAttribute("target", "_blank");
+  await expect(file).toHaveValue(/fixture-3-ejari-certificate\.pdf$/);
+  await expect(kind).toHaveValue("EJARI_CERTIFICATE");
+  await expect(submit).toBeEnabled();
+  await expect(submit).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  expect(attempts).toBe(1);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/imports\/review\//);
+  expect(attempts).toBe(2);
 });
 
 test("CSV review keeps conflicts visible and rollback requires a separate confirmation", async ({ page }) => {

@@ -30,7 +30,7 @@ import { Lifeline } from "@/components/record/Lifeline";
 import { EvidenceRegister } from "@/components/record/EvidenceRegister";
 import { createMoveInAction, acknowledgeMoveInOperatorAction, addMoveInPhotoAction } from "../../actions";
 import { PaymentRow } from "./PaymentRow";
-import { RecordUploadForm } from "./RecordUploadForm";
+import { UploadForm } from "./UploadForm";
 
 const TABS = [
   { value: "tenancy", label: "Tenancy" },
@@ -483,7 +483,7 @@ export default async function PropertyDetailPage({
             <section>
               <SheetHeading>Add a document</SheetHeading>
               {canWriteDocuments ? (
-                <RecordUploadForm scopeType={tenancy ? "TENANCY" : "PROPERTY"} scopeId={tenancy?.id ?? id} back={`/properties/${id}?tab=documents`} />
+                <UploadForm scopeType={tenancy ? "TENANCY" : "PROPERTY"} scopeId={tenancy?.id ?? id} back={`/properties/${id}?tab=documents${origin.params}${selection}`} />
               ) : (
                 <SheetNote>Documents can be uploaded by an authorized operator. You can review the files already on record below.</SheetNote>
               )}

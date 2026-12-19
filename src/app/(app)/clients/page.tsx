@@ -33,7 +33,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
       />
       <div className={canWrite ? "grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_21rem]" : ""}>
         <div className="min-w-0">
-          <PortfolioSearch path="/clients" q={q} />
+          {(q || clients.length > 0) && <PortfolioSearch path="/clients" q={q} />}
           {clients.length ? (
             <PortfolioList
               label="Clients"
@@ -56,7 +56,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
                       </span>
                     </Link>
                     {canGenerate && (
-                      <RecordActionForm replace={false} save={generateReportAction} className="lg:text-right">
+                      <RecordActionForm replace={false} save={generateReportAction} checkHref="/reports" className="lg:text-right">
                         <input type="hidden" name="clientPrincipalId" value={client.id} />
                         <RecordSubmitButton variant="secondary" pendingLabel="Generating…">
                           Generate report<span className="sr-only"> for {client.displayName}</span>
@@ -69,10 +69,11 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
             </PortfolioList>
           ) : (
             <Sheet>
-              <SheetHeading>{q ? "No matching clients" : "No clients yet"}</SheetHeading>
+              <SheetHeading>{q ? "No matching clients" : canWrite ? "No clients yet" : "No clients in your view"}</SheetHeading>
               <SheetNote className="[overflow-wrap:anywhere]">
                 {q ? `No clients match “${q}”. Try part of a name.`
-                  : canWrite ? "Add your first client to start their portfolio." : "No clients are in your scope."}
+                  : canWrite ? "Enter the name of the person or company whose properties you manage. You can add their properties next."
+                  : "If you expected to see a client, ask your workspace administrator to check your access."}
               </SheetNote>
             </Sheet>
           )}

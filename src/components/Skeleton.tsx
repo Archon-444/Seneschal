@@ -1,58 +1,83 @@
-import type { ReactNode } from "react";
+import { RecordScope } from "./record/kit";
 
-// Shimmer placeholders for route loading.tsx files. The .skeleton animation is
-// neutralized under prefers-reduced-motion (see globals.css). Server-safe.
+type Layout = "desk" | "renewals" | "portfolio" | "payments" | "record" | "portal" | "form" | "list";
 
-export function SkeletonLine({ className = "" }: { className?: string }) {
-  return <div className={`skeleton h-4 ${className}`} />;
-}
-
-/** Matches <StatStrip>: one bordered row of figures divided by hairlines. */
-export function SkeletonKpiRow({ count = 6 }: { count?: number }) {
+function Lines({ rows, compact = false }: { rows: number; compact?: boolean }) {
   return (
-    <div className="grid grid-cols-2 divide-y divide-line overflow-hidden rounded border border-line bg-white sm:grid-cols-3 sm:divide-y-0 sm:divide-x lg:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
-      {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className="px-3.5 py-2.5">
-          <div className="skeleton h-3 w-24" />
-          <div className="skeleton mt-2 h-5 w-10" />
+    <div className="divide-y divide-rule rounded-md border border-sheet-line bg-white">
+      <div className="hidden px-5 py-4 sm:block"><div className="skeleton h-3 w-28" /></div>
+      {Array.from({ length: rows }, (_, index) => (
+        <div key={index} className="grid grid-cols-[minmax(0,1fr)_25%] items-start gap-4 px-4 py-5 sm:items-center sm:px-5">
+          <div className="space-y-3">
+            <div className={`skeleton h-3.5 ${index % 2 ? "w-3/5" : "w-4/5"}`} />
+            <div className="skeleton h-3 w-2/5" />
+            {!compact && <div className="skeleton h-3 w-3/4 sm:hidden" />}
+          </div>
+          <div className="skeleton h-3 w-full max-w-28 justify-self-end" />
         </div>
       ))}
     </div>
   );
 }
 
-export function SkeletonTable({ rows = 6, cols = 4 }: { rows?: number; cols?: number }) {
-  return (
-    <div className="overflow-hidden rounded border border-line bg-white">
-      <div className="border-b border-line bg-ivory-100 px-3 py-2.5">
-        <div className="skeleton h-3 w-32" />
-      </div>
-      <div className="divide-y divide-line">
-        {Array.from({ length: rows }).map((_, r) => (
-          <div key={r} className="flex gap-4 px-3 py-2.5">
-            {Array.from({ length: cols }).map((_, c) => (
-              <div key={c} className="skeleton h-3 flex-1" />
-            ))}
-          </div>
-        ))}
+function Content({ layout }: { layout: Layout }) {
+  if (layout === "form" || layout === "record") return (
+    <div className={layout === "form" ? "max-w-3xl" : "space-y-5"}>
+      {layout === "record" && <div className="skeleton h-28" />}
+      <div className="rounded-md border border-sheet-line bg-white p-5 sm:p-6">
+        <div className="skeleton mb-6 h-5 w-40" />
+        <div className="grid gap-5 sm:grid-cols-2">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i}>
+              <div className="skeleton mb-2 h-3 w-24" />
+              <div className="skeleton h-11 sm:h-9" />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
-}
-
-/** Kept for callers that still import it; the dashboard now lists deadlines in
- *  a table, so this renders the same shape as SkeletonTable. */
-export function SkeletonTimeline({ rows = 5 }: { rows?: number }) {
-  return <SkeletonTable rows={rows} cols={4} />;
-}
-
-/** Generic page skeleton: a header line, an optional KPI row, then a table. */
-export function SkeletonPage({ kpis = true, children }: { kpis?: boolean; children?: ReactNode }) {
-  return (
-    <div className="space-y-4">
-      <div className="skeleton h-6 w-56" />
-      {kpis && <SkeletonKpiRow />}
-      {children ?? <SkeletonTable />}
+  if (layout === "portal") return (
+    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
+      <Lines rows={4} />
+      <Lines rows={3} compact />
     </div>
+  );
+  return (
+    <>
+      {(layout === "desk" || layout === "payments" || layout === "renewals") && (
+        <div className="mb-4 flex gap-5 border-b border-rule py-4 max-sm:hidden">
+          {[1, 2, 3].map((n) => <div key={n} className="skeleton h-3 w-20" />)}
+        </div>
+      )}
+      {layout === "renewals" && <div className="mb-4 flex flex-col gap-2 sm:hidden">
+        <div className="skeleton h-11" /><div className="skeleton h-11" />
+      </div>}
+      {(layout === "portfolio" || layout === "desk" || layout === "payments") && (
+        <div className="skeleton mb-4 h-11 max-w-lg" />
+      )}
+      {layout === "desk" ? (
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+          <Lines rows={5} />
+          <div className="hidden lg:block"><Lines rows={3} compact /></div>
+        </div>
+      ) : <Lines rows={6} compact={layout === "portfolio"} />}
+    </>
+  );
+}
+
+/** Announce the destination once. Placeholders carry no figures or active controls. */
+export function SkeletonPage({ label = "Loading records…", layout = "list" }: { label?: string; layout?: Layout }) {
+  return (
+    <RecordScope>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-5">
+        <div className="min-w-0">
+          <div aria-hidden="true" className="skeleton mb-3 mt-1 h-6 w-36" />
+          <p role="status" className="text-sm leading-relaxed text-ink-soft">{label}</p>
+        </div>
+        {(layout === "desk" || layout === "renewals") && <div aria-hidden="true" className="skeleton h-12 w-full sm:w-64" />}
+      </div>
+      <div aria-hidden="true"><Content layout={layout} /></div>
+    </RecordScope>
   );
 }

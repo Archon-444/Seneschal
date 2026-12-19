@@ -134,6 +134,14 @@ export const COPY = {
   sendQuestion: { en: "Send question", ar: "إرسال السؤال" },
   back: { en: "Back", ar: "رجوع" },
   sending: { en: "Sending…", ar: "جارٍ الإرسال…" },
+  waitingForDecision: {
+    en: "Waiting for confirmation. Please keep this page open.",
+    ar: "بانتظار التأكيد. يرجى إبقاء هذه الصفحة مفتوحة.",
+  },
+  decisionUnconfirmed: {
+    en: "We couldn’t confirm whether your response was recorded. Check with the managing office before sending another response.",
+    ar: "تعذّر التأكد من تسجيل ردّك. تحقّق من ذلك مع مكتب الإدارة قبل إرسال ردّ آخر.",
+  },
   counterRent: { en: "Your proposed annual rent (AED)", ar: "الإيجار السنوي الذي تقترحه (درهم)" },
   paymentSchedule: { en: "Payment schedule", ar: "جدول الدفع" },
   paymentPlaceholder: { en: "e.g. 2 cheques", ar: "مثال: شيكان" },
@@ -248,6 +256,18 @@ export const COPY = {
   }),
   submitProof: { en: "Submit proof", ar: "إرسال الإثبات" },
   uploading: { en: "Uploading…", ar: "جارٍ الرفع…" },
+  uploadWaiting: {
+    en: "Keep this page open until you see the upload receipt.",
+    ar: "أبقِ هذه الصفحة مفتوحة حتى يظهر إيصال رفع الملفات.",
+  },
+  uploadUnconfirmed: {
+    en: "We couldn’t confirm the upload. Check with the person who requested the files before sending them again.",
+    ar: "تعذّر تأكيد رفع الملفات. تحقّق من استلامها مع الشخص الذي طلبها قبل إرسالها مجدداً.",
+  },
+  uploadEnableJavaScript: {
+    en: "Enable JavaScript to upload proof.",
+    ar: "فعّل جافاسكربت لرفع الإثبات.",
+  },
   filesReceived: (n: number): Pair => ({
     en: n === 1 ? "Your file was received and recorded." : `Your ${n} files were received and recorded.`,
     ar:

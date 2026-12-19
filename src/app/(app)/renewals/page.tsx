@@ -7,7 +7,8 @@ import {
   type RenewalPipelineSort,
   type RenewalPipelineView,
 } from "@/server/services/renewals";
-import { Figure, RecordButton, RecordFootnote, RecordLinkButton, RecordScope, Sheet, SheetHeading, SheetNote, recordInputClass } from "@/components/record/kit";
+import { Figure, RecordButton, RecordFootnote, recordButtonClass, RecordScope, Sheet, SheetHeading, SheetNote, recordInputClass } from "@/components/record/kit";
+import { EmptyTenancyList } from "../_components/EmptyTenancyList";
 import { WorkspaceFilters, WorkspaceHeader } from "@/components/record/WorkspaceHeader";
 import { Benchmarks } from "./Benchmarks";
 import { RenewalList, hasOpenNotice } from "./RenewalList";
@@ -47,7 +48,7 @@ export default async function RenewalsPage({ searchParams }: {
   const canWrite = hasCapability(ctx, "renewals.write");
   if (params.view === "benchmarks" && canWrite) return <Benchmarks entries={await listBenchmarks(ctx)} />;
 
-  const view = VIEWS.find((item) => item.value === params.view)?.value ?? "all";
+  const { value: view, label: viewLabel } = VIEWS.find((item) => item.value === params.view) ?? VIEWS[0];
   const sort = SORTS.find((item) => item.value === params.sort)?.value ?? "urgency";
   const compare = params.mode === "rents";
   const rows = await listRenewalPipeline(ctx, { withinDays: 120, view, sort });
@@ -117,11 +118,13 @@ export default async function RenewalsPage({ searchParams }: {
 
       {rows.length ? (
         <RenewalList rows={rows} compare={compare} access={{ canWrite, canDecide: hasCapability(ctx, "renewals.decide") }} />
+      ) : view === "all" ? (
+        <EmptyTenancyList ctx={ctx} kind="renewals" />
       ) : (
         <Sheet>
-          <SheetHeading>{view === "all" ? "Nothing due" : "No renewals in this view"}</SheetHeading>
-          <SheetNote>{view === "all" ? "No tenancies are within 120 days of renewal." : "Try another filter or return to the full queue."}</SheetNote>
-          {view !== "all" && <RecordLinkButton href={renewalHref("all", sort, compare)} className="mt-4">Reset view</RecordLinkButton>}
+          <SheetHeading>No matching renewals</SheetHeading>
+          <SheetNote>No renewals match “{viewLabel}”. Showing all renewals keeps your current sort order.</SheetNote>
+          <a href={renewalHref("all", sort, compare)} className={recordButtonClass("secondary", "mt-4")}>Show all renewals</a>
         </Sheet>
       )}
 

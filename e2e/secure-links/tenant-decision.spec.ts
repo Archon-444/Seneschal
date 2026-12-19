@@ -74,10 +74,50 @@ test("a tenant can check terms, go back without accepting and send a question by
     await expect(page.getByRole("form").getByRole("alert")).toHaveCount(0);
     await checkDecisionLayout(page);
     await expectNoSeriousA11yViolations(page);
-    await page.getByRole("button", { name: "إرسال السؤال" }).press("Enter");
+
+    // An interrupted response does not establish whether a decision was saved.
+    // Hold the first request, then drop it before it reaches this sample link.
+    let posts = 0;
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/link/**", async (route) => {
+      if (route.request().method() === "POST" && ++posts === 1) {
+        await hold;
+        return route.abort("failed");
+      }
+      await route.continue();
+    });
+    const send = page.getByRole("button", { name: "إرسال السؤال" });
+    const form = page.getByRole("form");
+    const consent = form.getByRole("checkbox");
+    await consent.check();
+    try {
+      await send.press("Enter");
+      await expect(form.getByRole("status")).toContainText("بانتظار التأكيد");
+      await expect(question).not.toBeEditable();
+      await expect(form.getByRole("button", { name: "جارٍ الإرسال…" })).toBeDisabled();
+      await expect(form.getByRole("button", { name: "رجوع" })).toBeDisabled();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => posts).toBe(1);
+    } finally {
+      release();
+    }
+    const alert = form.getByRole("alert");
+    await expect(alert).toBeFocused();
+    await expect(alert).toContainText("تحقّق من ذلك مع مكتب الإدارة قبل إرسال ردّ آخر");
+    await expect(send).toHaveAccessibleDescription(/مكتب الإدارة/);
+    await expect(question).toHaveValue("هل يمكن دفع الإيجار على أربع دفعات؟");
+    await expect(question).toBeEditable();
+    await expect(consent).toBeChecked();
+    await consent.uncheck();
+    await checkDecisionLayout(page);
+    expect(await uses()).toBe(0);
+    expect(posts).toBe(1);
+    await send.press("Enter");
     await expect(page.getByRole("heading", { name: "تم إرسال سؤالك إلى مكتب الإدارة." })).toBeFocused();
     await expect(page.getByText("هل يمكن دفع الإيجار على أربع دفعات؟")).toBeVisible();
     await checkDecisionLayout(page);
+    expect(posts).toBe(2);
     expect(await uses()).toBe(1);
     expect(await db.offer.count({ where: { id: offer.id, status: "SENT" } })).toBe(1);
   } finally {

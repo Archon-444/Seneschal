@@ -1,3 +1,4 @@
+import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Chip, type ChipTone, Figure, RecordCell } from "@/components/record/kit";
 import { formatDubaiDate } from "@/server/calculators/dates";
@@ -91,9 +92,9 @@ export function PaymentRow({
                 <input type="hidden" name="paymentItemId" value={item.id} />
                 <input type="hidden" name="propertyId" value={propertyId} />
                 <input type="hidden" name="to" value={a.to} />
-                <button className="text-[13px] text-ink-soft underline-offset-2 max-sm:min-h-11 hover:text-ink hover:underline">
+                <RecordSubmitButton variant="quiet" pendingLabel="Updating…">
                   {a.label}<span className="sr-only"> for payment {item.seq}</span>
-                </button>
+                </RecordSubmitButton>
               </form>
             ),
           )}

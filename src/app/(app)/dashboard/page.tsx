@@ -13,6 +13,9 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
   const { scope } = await searchParams;
   const filter = showAssignments && (scope === "mine" || scope === "unassigned") ? scope : "team";
   const desk = filterDesk(all, filter);
+  // On a new Desk the setup checklist already supplies the next action.
+  const setupOnly = filter === "team" && activation && !activation.hasTenancy
+    && !desk.team.length && !desk.chasing.length && !desk.ahead.length;
   const heading = filter === "mine" ? "On my desk" : filter === "unassigned" ? "Unassigned steps" : "Steps due";
 
   return (
@@ -43,7 +46,7 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
         />
       )}
 
-      {showAssignments && (
+      {showAssignments && !setupOnly && (
         <WorkspaceFilters
           label="Filter by follow-up assignment"
           items={(["team", "mine", "unassigned"] as const).map((key) => {
@@ -58,14 +61,16 @@ export default async function DeskPage({ searchParams }: { searchParams: Promise
         />
       )}
 
-      <DeskQueue
-        key={filter}
-        desk={desk}
-        heading={heading}
-        canReadProperties={canReadProperties}
-        canAssign={canAssign}
-        filtered={filter !== "team"}
-      />
+      {!setupOnly && (
+        <DeskQueue
+          key={filter}
+          desk={desk}
+          heading={heading}
+          canReadProperties={canReadProperties}
+          canAssign={canAssign}
+          filter={filter}
+        />
+      )}
 
       <RecordFootnote>
         Seneschal keeps the record and the evidence. It does not hold funds, broker deals, or give legal advice.
