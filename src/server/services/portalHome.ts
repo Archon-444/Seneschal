@@ -83,10 +83,11 @@ export function paymentSummary<T extends { status: PaymentStatus; dueDate: Date;
   today: Date,
 ) {
   const next = paymentAttention(items, today);
-  if (next) return next;
-  if (!items.length) return { state: "missing", item: null } as const;
-  if (items.some((p) => p.status === "RECEIVED" || p.status === "DEPOSITED")) {
-    return { state: "processing", item: null } as const;
-  }
-  return { state: items.some((p) => p.status === "CLEARED") ? "cleared" : "cancelled", item: null } as const;
+  // A future instalment and an uncleared cheque can coexist. Keep the
+  // latter visible without ever treating it as an amount to collect again.
+  const processing = items.filter((p) => p.status === "RECEIVED" || p.status === "DEPOSITED");
+  if (next) return { ...next, processing };
+  if (processing.length) return { state: "processing", item: null, processing } as const;
+  if (!items.length) return { state: "missing", item: null, processing } as const;
+  return { state: items.some((p) => p.status === "CLEARED") ? "cleared" : "cancelled", item: null, processing } as const;
 }

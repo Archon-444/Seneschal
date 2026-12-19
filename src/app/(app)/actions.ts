@@ -468,7 +468,7 @@ export async function transitionPaymentAction(formData: FormData) {
   revalidatePath("/payments");
 }
 
-export async function uploadDocumentWithFeedbackAction(_previous: { error?: string }, formData: FormData): Promise<{ error?: string; path?: string }> {
+export async function uploadDocumentWithFeedbackAction(_previous: { error?: string }, formData: FormData): Promise<{ error?: string; path?: string; documentId?: string }> {
   const ctx = await requireCtx();
   require_(ctx, "documents.write");
   const extract = s(formData, "extract") === "yes";
@@ -503,7 +503,7 @@ export async function uploadDocumentWithFeedbackAction(_previous: { error?: stri
   }
   const back = opt(formData, "back");
   revalidatePath(back && (back === "/imports" || /^\/properties\/[a-zA-Z0-9-]+$/.test(back)) ? back : "/vault");
-  return {};
+  return { documentId: doc.id };
 }
 
 export async function uploadDocumentAction(formData: FormData) {

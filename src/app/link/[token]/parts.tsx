@@ -199,6 +199,7 @@ export type DecisionSummary = {
   annualRent: number;
   payment: string;
   term: string;
+  startInferred?: boolean;
 };
 
 /** Repeat the selected version at the final action, including on small screens. */
@@ -217,6 +218,9 @@ export function ConfirmTerms({ summary, lang }: { summary: DecisionSummary; lang
         </span>
       </p>
       <p className="figure">{summary.term}</p>
+      {summary.startInferred && (
+        <p className="text-[13px] text-ink-soft"><Bi pair={COPY.newTermFromExpiry} lang={lang} /></p>
+      )}
       <p dir="auto">{summary.payment}</p>
     </div>
   );

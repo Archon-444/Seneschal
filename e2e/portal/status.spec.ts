@@ -31,6 +31,10 @@ test("portal makes missing schedules, due payments and dated leases clear", asyn
     await createLease("Status Check Current Unit", -10, 120);
     const payable = await createLease("Status Check Future Unit", 10, 180, 2_525_000.25);
     await createLease("Status Check Former Unit", -120, -10);
+    const held = await createLease("Status Check Bank", -60, 305);
+    await prisma.paymentItem.create({
+      data: { workspaceId, tenancyId: held.id, seq: 1, amount: 20_000, dueDate: day(-2), status: "DEPOSITED" },
+    });
     await prisma.paymentItem.createMany({ data: [
       { workspaceId, tenancyId: payable.id, seq: 1, status: "BOUNCED", amount: 25_000, dueDate: day(-1) },
       { workspaceId, tenancyId: payable.id, seq: 2, status: "SCHEDULED", amount: 2_500_000.25,
@@ -46,6 +50,13 @@ test("portal makes missing schedules, due payments and dated leases clear", asyn
     await expect(section("Status Check Current Unit").getByText("No payment schedule on file", { exact: true })).toBeVisible();
     await expect(section("Status Check Future Unit").getByText("Bounced payment", { exact: true })).toBeVisible();
 
+    const bank = section("Status Check Bank");
+    await expect(bank.getByText("Awaiting clearance", { exact: true })).toBeVisible();
+    await expect(bank.getByText("AED 20,000", { exact: true })).toBeVisible();
+    await expect(bank.getByText("Deposited · Payment 1")).toBeVisible();
+    await expect(bank.getByText(/Due date ·/)).toBeVisible();
+    await expect(bank).not.toContainText("Overdue payment");
+    await expect(bank.locator("details")).not.toHaveAttribute("open", "");
     const file = section("Status Check Future Unit");
     await expect(file.locator("summary")).toContainText("Status Check Future Unit");
     await file.locator("summary").press("Enter");

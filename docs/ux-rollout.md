@@ -1,6 +1,6 @@
 # Seneschal UX rollout
 
-Steps 1–7 are implemented on the Arch working branch for local review. Step 8 is next. Physical device checks and native English and Arabic review from Step 6 remain open.
+Steps 1–7 are implemented on the Arch working branch for local review. Step 8 is in progress. The [usability study](ux-validation.md) is ready for participants. Physical device checks and native English and Arabic review from Step 6 remain open.
 
 ## 1. Establish the Arch visual language
 
@@ -109,6 +109,8 @@ The signed-in tenancy and secure links give feedback for decisions and uploads. 
 - In `e2e/renewals`, drop the response after the server creates the owner request. Refresh Terms and verify a single pending request. Also interrupt a resend before it reaches the server. Use `e2e/accessibility`, `e2e/portal` and `e2e/secure-links` to check dialog recovery, repeated input, retained files and decision feedback.
 
 ## 8. Validate with real users
+
+The [moderator guide](ux-validation.md) includes paired tasks, a local launcher, a scoring key and a retest plan. No participant outcomes have been recorded. The automated rehearsal led to clearer cheque setup guidance, explicit payment clearance details and more precise wording at the owner and tenant decisions.
 
 Observe operators onboarding a tenancy and handling a blocked renewal, landlords reviewing an approval and tenants interpreting a payment. Use sample records and compare the same tasks on the current and proposed versions.
 

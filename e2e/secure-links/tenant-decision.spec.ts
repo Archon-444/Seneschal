@@ -34,7 +34,12 @@ test("a tenant can check terms, go back without accepting and send a question by
     await expect(accept).toBeEnabled();
     await accept.press("Enter");
     await expect(page.getByRole("heading", { name: /Accept offer/ })).toBeFocused();
-    await expect(page.getByRole("form", { name: /Accept offer/ })).toContainText("4 cheques");
+    const confirmation = page.getByRole("form", { name: /Accept offer/ });
+    await expect(confirmation).toContainText("4 cheques");
+    // This version has no agreed start. The projected date needs its
+    // qualification at the final decision, even when the review is offscreen.
+    await expect(confirmation.getByText("Expected start based on the current tenancy end date.")).toBeVisible();
+    await expect(confirmation.getByText("تاريخ البدء المتوقع بناءً على تاريخ انتهاء عقد الإيجار الحالي.")).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(page.getByRole("checkbox", { name: /WhatsApp/ })).toBeFocused();
     await page.keyboard.press("Tab");

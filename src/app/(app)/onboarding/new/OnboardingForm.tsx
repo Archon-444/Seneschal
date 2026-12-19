@@ -156,12 +156,15 @@ function ContractFields({ error }: { error: SetupError | null }) {
         <Entry label="Notice period (days)" name="noticePeriodDays" error={error} type="number" min="1" defaultValue="90" required />
         <Entry label="Ejari number" name="ejariNo" />
         <Entry label="Security deposit (AED)" name="depositAmount" type="number" min="0" max="9999999999.99" step="0.01" />
-        <Entry label="Payment terms" name="paymentTermsNote" />
-        <Entry label="Number of cheques" name="chequeCount" aria-describedby="cheque-guidance" type="number" min="0" max="12" />
+        <div className="min-w-0">
+          <Entry label="Payment terms" name="paymentTermsNote" aria-describedby="payment-guidance" />
+          <p id="payment-guidance" className="mt-1 text-[13px] text-ink-soft">Payment terms are notes only. Use Number of cheques to create a schedule.</p>
+        </div>
+        <div className="min-w-0">
+          <Entry label="Number of cheques" name="chequeCount" aria-describedby="cheque-guidance" type="number" min="0" max="12" />
+          <p id="cheque-guidance" className="mt-1 text-[13px] text-ink-soft">Enter up to 12 cheques to split the annual rent evenly across the term. Leave blank for no schedule.</p>
+        </div>
       </div>
-      <SheetNote className="mt-3">
-        <span id="cheque-guidance">Leave the count blank for no schedule, or enter up to 12 cheques to split the annual rent evenly across the term.</span>
-      </SheetNote>
     </>
   );
 }
@@ -173,6 +176,11 @@ function Review({ data, options }: { data: FormData; options: Options }) {
   const start = new Date(value("startDate"));
   const end = new Date(value("endDate"));
   const days = Number(value("noticePeriodDays"));
+  const count = Number(value("chequeCount"));
+  const paymentNote = value("paymentTermsNote");
+  const scheduleHint = paymentNote && !count
+    ? "Payment terms are notes only. To create a schedule, select Back and fill in Number of cheques."
+    : "";
   const rows = [
     ["Property", property?.label ?? [value("pr_community"), value("pr_building"), value("pr_unitNo"), "New property"].filter(Boolean).join(" · ")],
     ["Client", client?.label ?? (value("newClientName") ? value("newClientName") + " · New client" : "No active client")],
@@ -182,17 +190,20 @@ function Review({ data, options }: { data: FormData; options: Options }) {
     ["Notice deadline", formatDubaiDate(noticeGate(end, days).date) + " · " + days + " days", "figure"],
     ["Annual rent", formatAed(value("annualRent")), "figure"],
     ["Security deposit", value("depositAmount") && formatAed(value("depositAmount")), "figure"],
-    ["Cheques", Number(value("chequeCount")) ? value("chequeCount") + " across the term" : "No schedule"],
-    ["Payment terms", value("paymentTermsNote")],
+    ["Cheques", count ? count + " across the term" : "No schedule", "", scheduleHint],
+    ["Payment terms", paymentNote],
     ["Ejari number", value("ejariNo")],
   ];
   return (
     <>
       <dl className="divide-y divide-rule text-sm">
-        {rows.map(([label, detail, style]) => detail && (
+        {rows.map(([label, detail, style, hint]) => detail && (
           <div key={label} className="grid gap-1 py-2.5 sm:grid-cols-[10rem_1fr]">
             <dt className="text-ink-soft">{label}</dt>
-            <dd className={"min-w-0 font-medium [overflow-wrap:anywhere] " + (style ?? "")}>{detail}</dd>
+            <dd className={"min-w-0 font-medium [overflow-wrap:anywhere] " + (style ?? "")}>
+              <span>{detail}</span>
+              {hint && <SheetNote className="mt-1 font-normal">{hint}</SheetNote>}
+            </dd>
           </div>
         ))}
       </dl>

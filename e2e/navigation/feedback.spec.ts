@@ -100,6 +100,38 @@ test("an interrupted property upload retains its file and links to this document
   await page.unroute(sameProperty);
   await submit.press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "Document uploaded" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "lease.pdf", exact: true })).toBeVisible();
+  const receipt = page.getByRole("link", { name: "View uploaded document" });
+  await expect(receipt).toHaveAttribute("href", /^\/vault\/[a-zA-Z0-9-]+$/);
+  const saved = page.getByRole("link", { name: "lease.pdf", exact: true });
+  await expect(saved).toBeVisible();
+  await expect(saved).toHaveAttribute("href", (await receipt.getAttribute("href"))!);
+  await expect(page).toHaveURL(documents);
   await expect(file).toHaveValue("");
+  await page.reload();
+  await expect(receipt).toHaveCount(0);
+  await expect(saved).toBeVisible();
+});
+
+test("a vault receipt opens the saved file and cannot confirm it on a different record", async ({ page }) => {
+  const { pendingEvidencePropertyId } = await readManifest();
+  await page.goto("/vault");
+  const file = page.getByLabel(/^File/);
+  const upload = page.getByRole("button", { name: "Upload", exact: true });
+  await expect(upload).toBeEnabled();
+  const name = "workspace-check.pdf";
+  await file.setInputFiles({ name, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 workspace only") });
+  await upload.click();
+  const receipt = page.getByRole("link", { name: "View uploaded document" });
+  await expect(receipt).toBeVisible();
+  await expect(page).toHaveURL("/vault");
+  const href = (await receipt.getAttribute("href"))!;
+  await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
+  await receipt.press("Enter");
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+
+  const id = href.split("/").at(-1)!;
+  await page.goto(`/properties/${pendingEvidencePropertyId}?tab=documents&uploaded=${encodeURIComponent(id)}#document-saved`);
+  await expect(page.getByRole("heading", { name: "Documents on file" })).toBeVisible();
+  await expect(receipt).toHaveCount(0);
+  await expect(page.getByRole("link", { name, exact: true })).toHaveCount(0);
 });

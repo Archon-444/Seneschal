@@ -46,8 +46,25 @@ test("first tenancy in an empty workspace, then reuse the same records without d
     await verifyPhoneLayout(page);
     await next.click();
     await fillContract(page, 2035);
+    const terms = page.getByLabel("Payment terms");
+    const count = page.getByLabel("Number of cheques");
+    const review = page.getByRole("button", { name: "Review tenancy" });
+    await expect(terms).toHaveAccessibleDescription(/notes only.*Number of cheques/);
+    await terms.fill("4 cheques");
     await verifyPhoneLayout(page);
-    await page.getByRole("button", { name: "Review tenancy" }).click();
+    await review.click();
+    await expect(page.getByText("No schedule", { exact: true })).toBeVisible();
+    const guidance = page.locator("dd").getByText(/select Back and fill in Number of cheques/);
+    await expect(guidance).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create tenancy" })).toBeEnabled();
+    await verifyPhoneLayout(page);
+    await page.getByRole("button", { name: "Back", exact: true }).press("Enter");
+    await expect(terms).toHaveValue("4 cheques");
+    await expect(count).toHaveValue("");
+    await count.fill("4");
+    await review.click();
+    await expect(page.getByText("4 across the term", { exact: true })).toBeVisible();
+    await expect(guidance).toHaveCount(0);
     await expect(page.getByText("AED 95,000", { exact: true })).toBeVisible();
     await verifyPhoneLayout(page);
     await expectNoSeriousA11yViolations(page);
@@ -65,6 +82,7 @@ test("first tenancy in an empty workspace, then reuse the same records without d
     await expect(page).toHaveURL(/\/properties\/[^/]+$/);
     const property = await db.property.findFirstOrThrow({ where });
     const original = await db.tenancy.findFirstOrThrow({ where });
+    expect(await db.paymentItem.count({ where: { tenancyId: original.id, amount: 23_750 } })).toBe(4);
 
     await page.goto("/onboarding/new");
     const propertyChoice = page.getByRole("combobox", { name: "Property", exact: true });

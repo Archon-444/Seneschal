@@ -91,7 +91,7 @@ type Payment = {
 const methods = { CHEQUE: "Cheque", TRANSFER: "Transfer", DDS: "Direct debit" };
 const labels = {
   bounced: "Bounced payment", overdue: "Overdue payment", upcoming: "Next payment",
-  processing: "Awaiting clearance", cleared: "All active payments cleared",
+  cleared: "All active payments cleared",
   cancelled: "All scheduled payments cancelled", missing: "No payment schedule on file",
 };
 
@@ -99,10 +99,35 @@ export function PaymentFocus({ summary, today }: {
   summary: ReturnType<typeof paymentSummary<Payment>>;
   today: Date;
 }) {
-  const { item, state } = summary;
+  const { processing, ...focus } = summary;
+  const single = processing.length === 1 ? processing[0] : null;
+  return (
+    <div className="space-y-2">
+      {focus.state !== "processing" && <PaymentHeadline item={focus.item} state={focus.state} today={today} />}
+      {processing.length > 0 && (
+        <div className="border-s-[3px] border-pending bg-pending-tint/50 px-4 py-3">
+          <p className="text-sm font-semibold">Awaiting clearance</p>
+          {single ? (
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <p className="figure text-[22px] font-semibold leading-tight sm:text-[26px]">{formatAed(String(single.amount))}</p>
+              <div className="text-[13px]">
+                <p>{single.status === "DEPOSITED" ? "Deposited" : "Received"} · Payment <span className="figure">{single.seq}</span></p>
+                <p className="mt-1 text-ink-soft">Due date · <DateStamp date={single.dueDate} /></p>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-1 text-sm">{processing.length} payments received or deposited. See the payment schedule for amounts and dates.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PaymentHeadline({ item, state, today }: { item: Payment | null; state: keyof typeof labels; today: Date }) {
   const late = state === "bounced" || state === "overdue";
   const tint = late ? "border-gap bg-gap-tint/50" : state === "cleared" ? "border-onfile bg-onfile-tint/60"
-    : state === "processing" ? "border-pending bg-pending-tint/50" : "border-ink bg-desk/75";
+    : "border-ink bg-desk/75";
   return (
     <div className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-s-[3px] px-4 py-3 ${tint}`}>
       <div>

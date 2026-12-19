@@ -60,7 +60,7 @@ export default async function PropertyDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string; from?: string; q?: string; tenancyId?: string }>;
+  searchParams: Promise<{ tab?: string; from?: string; q?: string; tenancyId?: string; uploaded?: string }>;
 }) {
   const { id } = await params;
   const query = await searchParams;
@@ -483,7 +483,11 @@ export default async function PropertyDetailPage({
             <section>
               <SheetHeading>Add a document</SheetHeading>
               {canWriteDocuments ? (
-                <UploadForm scopeType={tenancy ? "TENANCY" : "PROPERTY"} scopeId={tenancy?.id ?? id} back={`/properties/${id}?tab=documents${origin.params}${selection}`} />
+                <UploadForm
+                  scopeType={tenancy ? "TENANCY" : "PROPERTY"} scopeId={tenancy?.id ?? id}
+                  back={`/properties/${id}?tab=documents${origin.params}${selection}`}
+                  uploadedId={docs.find((doc) => doc.id === query.uploaded)?.id}
+                />
               ) : (
                 <SheetNote>Documents can be uploaded by an authorized operator. You can review the files already on record below.</SheetNote>
               )}

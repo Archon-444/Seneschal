@@ -40,6 +40,8 @@ test("owner signs the current offer and the operator sees the receipt on return"
   await expect(signedOut.getByText("Annual rent when the case opened")).toBeVisible();
   await expect(signedOut.getByText("Proposed annual rent")).toBeVisible();
   await expect(signedOut.getByText("Annual rent change")).toBeVisible();
+  await expect(signedOut.getByText(/Only confirmation records your decision/)).toBeVisible();
+  await expect(signedOut.getByText(/لا يُسجَّل قرارك/)).toBeVisible();
   await expect(signedOut.getByText(/Neither action renews the tenancy/)).toBeVisible();
   const reject = signedOut.getByRole("button", { name: /Reject these terms/ });
   await expect(reject).toBeEnabled();
@@ -58,6 +60,8 @@ test("owner signs the current offer and the operator sees the receipt on return"
   await signedOut.keyboard.press("Shift+Tab");
   await expect(signedOut.getByRole("button", { name: /Approve these terms/ })).toBeFocused();
   await signedOut.keyboard.press("Enter");
+  await expect(signedOut.getByRole("form", { name: /Approve these terms/ }))
+    .toHaveAccessibleDescription(/closes this link.*does not renew the tenancy or sign a lease/);
   const note = signedOut.getByRole("textbox", { name: /Note/ });
   await note.fill("Reviewed this version");
   const confirm = signedOut.getByRole("button", { name: /Confirm approval/ });

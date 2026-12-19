@@ -8,9 +8,9 @@ import { archiveDocumentAction } from "../actions";
 export default async function VaultPage({
   searchParams,
 }: {
-  searchParams: Promise<{ kind?: string; archived?: string }>;
+  searchParams: Promise<{ kind?: string; archived?: string; uploaded?: string }>;
 }) {
-  const { kind, archived } = await searchParams;
+  const { kind, archived, uploaded } = await searchParams;
   const ctx = await requireCtx();
   const docs = await listDocuments(ctx, {
     kind: kind as never,
@@ -24,7 +24,7 @@ export default async function VaultPage({
         subtitle="Private storage · SHA-256 verified · every access logged"
       />
       <div className="mb-6">
-        <UploadForm scopeType="WORKSPACE" scopeId={ctx.workspaceId} back="/vault" />
+        <UploadForm scopeType="WORKSPACE" scopeId={ctx.workspaceId} back="/vault" uploadedId={docs.find((doc) => doc.id === uploaded)?.id} />
       </div>
       <div className="mb-3 text-sm">
         <Link href="/vault" className={!archived ? "font-medium text-navy-900" : "text-navy-500"}>

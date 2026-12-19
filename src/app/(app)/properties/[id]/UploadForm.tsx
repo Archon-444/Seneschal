@@ -9,7 +9,8 @@ import { uploadDocumentWithFeedbackAction } from "../../actions";
 
 const subscribeToHydration = () => () => {};
 type UploadState =
-  | { status: "idle" | "uploading" | "opening" | "saved" | "uncertain" }
+  | { status: "idle" | "uploading" | "opening" | "uncertain" }
+  | { status: "saved"; documentId: string }
   | { status: "invalid"; message: string };
 
 export const DOCUMENT_KINDS = [
@@ -30,6 +31,7 @@ export function UploadForm({
   scopeType,
   scopeId,
   back,
+  uploadedId,
   allowExtract = false,
   extractDefault = false,
   defaultKind,
@@ -38,13 +40,23 @@ export function UploadForm({
   scopeType: string;
   scopeId: string;
   back: string;
+  uploadedId?: string;
   allowExtract?: boolean;
   /** When true, the import-only form unconditionally requests extraction. */
   extractDefault?: boolean;
   defaultKind?: string;
   extractLimitMb?: number;
 }) {
-  const [state, setState] = useState<UploadState>({ status: "idle" });
+  const [state, setState] = useState<UploadState>(uploadedId
+    ? { status: "saved", documentId: uploadedId }
+    : { status: "idle" });
+  const receipt = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (!uploadedId || window.location.hash !== "#document-saved") return;
+    // The page only supplies an ID from its authorized document list.
+    window.history.replaceState(window.history.state, "", back);
+    if (document.activeElement === document.body) receipt.current?.focus();
+  }, [uploadedId, back]);
   const ready = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const pending = state.status === "uploading" || state.status === "opening";
   const errorId = useId();
@@ -81,9 +93,16 @@ export function UploadForm({
       } else if (result.path) {
         setState({ status: "opening" });
         window.location.assign(result.path);
+      } else if (result.documentId) {
+        // A streamed refresh can retain the pre-upload list after a lost
+        // response. Open a fresh record, keeping the selected tenancy.
+        const target = new URL(back, window.location.origin);
+        target.searchParams.set("uploaded", result.documentId);
+        target.hash = "document-saved";
+        setState({ status: "opening" });
+        window.location.replace(target);
       } else {
-        form.reset();
-        setState({ status: "saved" });
+        setState({ status: "uncertain" });
       }
     } catch (error) {
       unstable_rethrow(error);
@@ -122,12 +141,18 @@ export function UploadForm({
         </label>
       )}
       <Submit type="submit" variant="secondary" disabled={!ready || state.status === "invalid"} aria-disabled={pending || undefined} aria-busy={pending}>
-        {state.status === "opening" ? "Opening review…" : pending ? "Uploading…" : extractDefault ? "Upload for review" : "Upload"}
+        {state.status === "opening" ? (isImport ? "Opening review…" : "Opening documents…") : pending ? "Uploading…" : extractDefault ? "Upload for review" : "Upload"}
       </Submit>
       <p role="status" className={state.status === "saved" ? "basis-full text-sm" : "sr-only"}>
         {state.status === "uploading" && "Uploading document…"}
-        {state.status === "opening" && "Opening document review…"}
-        {state.status === "saved" && "Document uploaded."}
+        {state.status === "opening" && (isImport ? "Opening document review…" : "Opening documents…")}
+        {state.status === "saved" && (
+          <>Document uploaded.{" "}
+            <a id="document-saved" ref={receipt} href={`/vault/${state.documentId}`} className="inline-flex min-h-11 scroll-mt-24 items-center font-medium underline underline-offset-4">
+              View uploaded document
+            </a>
+          </>
+        )}
       </p>
       {(state.status === "invalid" || state.status === "uncertain") && (
         <div id={errorId} role="alert" className={`basis-full text-sm ${record ? "text-gap" : "text-red-700"}`}>
@@ -135,7 +160,7 @@ export function UploadForm({
             <>
               <p>We couldn’t confirm the upload. Check for the document before trying again.</p>
               <a href={isProperty ? back : isImport ? "/imports" : "/vault"} target="_blank" rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center font-medium underline underline-offset-4">
+                className="inline-flex min-h-11 scroll-mt-24 items-center font-medium underline underline-offset-4">
                 {isProperty ? "Check documents" : isImport ? "Check imports" : "Check the document vault"} in a new tab
               </a>
             </>

@@ -236,6 +236,7 @@ export default async function ExternalLinkPage({
             .join(" · ");
     const summary = {
       unit: offer.unit, version: offer.version, annualRent: offer.proposedRent, term,
+      startInferred: !offer.proposedStartDate,
       payment: [offer.paymentSchedule, offer.paymentMethod].filter(Boolean).join(" · "),
     };
     const reference = offer.permittedMax ?? offer.marketRentAvg;
@@ -255,7 +256,7 @@ export default async function ExternalLinkPage({
             <dl>
               <TermRow label={COPY.newTerm} lang={lang}>
                 <span className="figure">{term}</span>
-                {!offer.proposedStartDate && (
+                {summary.startInferred && (
                   <p className="mt-1 text-[13px] text-ink-soft"><Bi pair={COPY.newTermFromExpiry} lang={lang} /></p>
                 )}
               </TermRow>

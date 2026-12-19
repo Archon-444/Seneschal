@@ -74,7 +74,10 @@ describe("portal home", () => {
     expect(paymentSummary([cancelled], today).state).toBe("cancelled");
     expect(paymentSummary([cancelled, cleared], today).state).toBe("cleared");
     for (const status of ["DEPOSITED", "RECEIVED"] as const) {
-      expect(paymentSummary([cleared, { ...payment, status }], today).state).toBe("processing");
+      const held = { ...payment, status };
+      const later = { seq: 2, status: "SCHEDULED", dueDate: date("2027-03-15") } as const;
+      expect(paymentSummary([cleared, held], today)).toEqual({ state: "processing", item: null, processing: [held] });
+      expect(paymentSummary([held, later], today)).toEqual({ state: "upcoming", item: later, processing: [held] });
     }
     expect(paymentSummary([{ ...payment, status: "SCHEDULED" }], today).state).toBe("upcoming");
   });

@@ -91,8 +91,8 @@ export const COPY = {
     ar: "سيُسجَّل سؤالك وتبقى الشروط كما هي.",
   },
   ownerFinal: {
-    en: "Confirming records your decision for this version and closes this link.",
-    ar: "عند التأكيد يُسجَّل قرارك بشأن هذه النسخة ويُغلق هذا الرابط.",
+    en: "Confirming records your decision for this version and closes this link. It does not renew the tenancy or sign a lease.",
+    ar: "عند التأكيد يُسجَّل قرارك بشأن هذه النسخة ويُغلق هذا الرابط. لا يُجدّد التأكيد عقد الإيجار ولا يُعدّ توقيعاً عليه.",
   },
   enableReply: { en: "Enable JavaScript to reply.", ar: "فعّل جافاسكربت للرد." },
   questionRequired: { en: "Enter a question before sending.", ar: "اكتب سؤالك قبل الإرسال." },
@@ -215,8 +215,8 @@ export const COPY = {
   approvalRentChange: { en: "Annual rent change", ar: "التغيّر في الإيجار السنوي" },
   approvalRentSame: { en: "No change", ar: "لا تغيير" },
   approvalDecisionHelp: {
-    en: "Approving gives the managing office your sign-off on this version only. Rejecting tells them you have not approved it. Neither action renews the tenancy or signs a lease.",
-    ar: "تمنح الموافقة مكتب الإدارة اعتمادك لهذه النسخة فقط. ويُبلغهم الرفض بأنك لم توافق عليها. لا يجدد أي من الخيارين عقد الإيجار ولا يُعدّ توقيعاً عليه.",
+    en: "Choose an option to review it. Only confirmation records your decision for this version. Neither action renews the tenancy or signs a lease.",
+    ar: "اختر أحد الخيارين لمراجعته. لا يُسجَّل قرارك بشأن هذه النسخة إلا بعد التأكيد. لا يجدد أي من الخيارين عقد الإيجار ولا يُعدّ توقيعاً عليه.",
   },
   approvalEnableJavaScript: {
     en: "Enable JavaScript to record your decision.",
