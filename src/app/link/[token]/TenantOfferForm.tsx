@@ -4,6 +4,7 @@ import { startTransition, useEffect, useRef, useState, useSyncExternalStore, typ
 import { COPY, errorPair, type LinkLang } from "@/lib/linkCopy";
 import { useDecision } from "./useDecision";
 import { formatAed } from "@/lib/money";
+import { counterRentInput, validCounterRent } from "@/lib/tenantCounterRent";
 import { formatDubaiDateTime } from "@/server/calculators/dates";
 import { respondToOfferAction, type OfferResponseState } from "./actions";
 import {
@@ -109,7 +110,8 @@ export function TenantOfferForm({ token, lang, summary }: { token: string; lang:
 
   const responseError = !pending && state.status === "error" && state.action === answer ? state.message : null;
   const needsQuestion = responseError === COPY.questionRequired.en && !question.trim();
-  const formError = responseError === COPY.questionRequired.en ? null : responseError;
+  const needsRent = responseError === COPY.counterRentInvalid.en && !validCounterRent(rent);
+  const formError = responseError === COPY.questionRequired.en || responseError === COPY.counterRentInvalid.en ? null : responseError;
   return (
     <form ref={form} method="post" onSubmit={respond} className="space-y-4"
       aria-labelledby="offer-choice" aria-describedby="offer-help">
@@ -123,8 +125,10 @@ export function TenantOfferForm({ token, lang, summary }: { token: string; lang:
         <>
           <div>
             <FieldLabel pair={COPY.counterRent} lang={lang} htmlFor="offer-rent" />
-            <input id="offer-rent" name="annualRent" type="number" min="1" step="1" required inputMode="numeric" dir="ltr"
+            <input id="offer-rent" name="annualRent" {...counterRentInput}
+              aria-invalid={needsRent || undefined} aria-describedby={needsRent ? "offer-error" : undefined}
               value={rent} onChange={(event) => setRent(event.target.value)} readOnly={pending} className={`${linkInputClass} figure`} />
+            {needsRent && <LinkError id="offer-error" pair={COPY.counterRentInvalid} lang={lang} />}
           </div>
           <div>
             <FieldLabel pair={COPY.paymentSchedule} lang={lang} htmlFor="offer-schedule" />

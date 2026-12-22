@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Logo } from "@/components/Logo";
 import { formatAed } from "@/lib/money";
 import { COPY, localesFor, type LinkLang, type Locale, type Pair } from "@/lib/linkCopy";
+import type { LinkPayment } from "./paymentTerms";
 
 // Presentational pieces for the public link pages (Record look). No hooks, so
 // the client forms can use them too.
@@ -193,11 +194,20 @@ export function LinkError({ pair, lang, id }: { pair: Pair; lang: LinkLang; id?:
   );
 }
 
+export function PaymentTerms({ payment, lang }: { payment: LinkPayment; lang: LinkLang }) {
+  if ("cheques" in payment) return <Bi pair={payment.cheques} lang={lang} />;
+  return (
+    <span className="whitespace-pre-wrap">
+      <bdi>{payment.schedule}</bdi>{payment.method && <> · <bdi>{payment.method}</bdi></>}
+    </span>
+  );
+}
+
 export type DecisionSummary = {
   version: number;
   unit: string;
   annualRent: number;
-  payment: string;
+  payment: LinkPayment;
   term: string;
   startInferred?: boolean;
 };
@@ -221,7 +231,7 @@ export function ConfirmTerms({ summary, lang }: { summary: DecisionSummary; lang
       {summary.startInferred && (
         <p className="text-[13px] text-ink-soft"><Bi pair={COPY.newTermFromExpiry} lang={lang} /></p>
       )}
-      <p dir="auto">{summary.payment}</p>
+      <p><PaymentTerms payment={summary.payment} lang={lang} /></p>
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { requireCtx } from "@/server/auth/request";
 import { hasCapability, isPersonaRole } from "@/server/authz";
 import { formatDubaiDateTime } from "@/server/calculators/dates";
 import { listMyMoveIns, listMoveInPhotos } from "@/server/services/moveIn";
-import { getDocumentUrl } from "@/server/services/documents";
+import { FileList } from "../records";
 import { acknowledgeMoveInAction } from "./actions";
 import { AcknowledgementResult } from "./AcknowledgementResult";
 
@@ -37,13 +37,7 @@ export default async function MoveInPage() {
   const outstanding = moveIns.filter((m) => !m[myAck]).length;
 
   const withPhotos = await Promise.all(
-    moveIns.map(async (m) => {
-      const photos = await listMoveInPhotos(ctx, m.id);
-      const links = await Promise.all(
-        photos.map(async (d) => ({ id: d.id, url: (await getDocumentUrl(ctx, d.id)).url, name: d.fileName })),
-      );
-      return { m, links };
-    }),
+    moveIns.map(async (m) => ({ m, photos: await listMoveInPhotos(ctx, m.id) })),
   );
 
   return (
@@ -67,7 +61,7 @@ export default async function MoveInPage() {
         ) : (
           <div className="space-y-5">
             <SheetNote>The recorded condition of your unit at handover. Both you and the other party confirm it — this is the shared record.</SheetNote>
-            {withPhotos.map(({ m, links }) => {
+            {withPhotos.map(({ m, photos }) => {
               const unit = propLabel(m.property);
               const completed = m.status === "COMPLETED";
               return (
@@ -88,19 +82,7 @@ export default async function MoveInPage() {
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-sm font-semibold">Tenancy photos</h3>
-                      {links.length ? (
-                        <ul className="divide-y divide-rule">
-                          {links.map((link) => (
-                            <li key={link.id}>
-                              <a href={link.url} target="_blank" rel="noreferrer"
-                                className="inline-flex min-h-11 items-center gap-2 py-2 text-sm underline underline-offset-4">
-                                <span>{link.name}<span className="sr-only"> (opens in a new tab)</span></span>
-                                <span aria-hidden>↗</span>
-                              </a>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : <SheetNote className="mt-1">No photos on file.</SheetNote>}
+                      {photos.length ? <FileList files={photos} label="Move-in photo" /> : <SheetNote className="mt-1">No photos on file.</SheetNote>}
                     </div>
                   </div>
                   <dl className="my-4 grid divide-y divide-rule border-y border-rule sm:grid-cols-2 sm:divide-x sm:divide-y-0">

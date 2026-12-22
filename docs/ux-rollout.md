@@ -1,6 +1,21 @@
 # Seneschal UX rollout
 
-Steps 1–7 are implemented on the Arch working branch for local review. Step 8 is in progress. The [usability study](ux-validation.md) is ready for participants. Physical device checks and native English and Arabic review from Step 6 remain open.
+The Arch release candidate is on `codex/arch-workflows`. The design and engineering work is ready for local review. The [Step 8 study](ux-validation.md) still needs participants. No participant results have been recorded.
+
+## Candidate handoff
+
+| Journey | What to verify |
+| --- | --- |
+| Operator | Find a contact and return to the search. Open the correct unit from a risk flag. Add a dated reminder and check the month, upcoming list and read-only view. |
+| Portfolio setup | Add a property and tenancy. Compare the proposed dates with the latest contract. During extraction review, correct a field, resolve an error and verify the correction survives. |
+| Documents and notifications | Open a file record, then download it. Only requesting the file should issue a signed URL. Cancel an archive and check the file is still active. Compare an administrator’s actions and delivery details with those of an auditor. |
+| Landlord and tenant | Check the unit, rent, date qualification and payment schedule at confirmation. Cancel before submitting. Try a counteroffer with fils. Verify Arabic cheque counts and custom instructions in both languages. |
+
+The contact file limits shared vendors’ proof requests to the viewer’s authorized records. Delegates upload through assigned properties. The file route rechecks access when a download starts. The owner approval policy, stored proposal terms and data schema are unchanged.
+
+**Local verification** covers a production build, type checks, lint, the scope audit and its self-test, Vitest and Playwright. Local Chromium checks use synthetic records. The visual review includes mobile and desktop layouts, operator and portal screens and both directions of the secure decision pages.
+
+**Open release checks** include the participant study, native English and Arabic comprehension, and physical iOS and Android checks with VoiceOver and TalkBack. Record any misunderstanding of consent, dates, rent or payment status and retest the affected task before release. The local candidate has no production deployment authorization. Compare it with the current main branch and rerun checks on the integrated revision before publishing.
 
 ## 1. Establish the Arch visual language
 

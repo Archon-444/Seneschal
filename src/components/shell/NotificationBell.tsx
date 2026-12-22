@@ -28,7 +28,8 @@ function shortDate(iso: string): string {
   });
 }
 
-export function NotificationBell({ initialUnread, portal = false }: { initialUnread: number; portal?: boolean }) {
+type FeedNavigation = { nav: readonly { href: string }[] };
+export function NotificationBell({ nav, initialUnread, portal = false }: FeedNavigation & { initialUnread: number; portal?: boolean }) {
   const [unread, setUnread] = useState(initialUnread);
   const [items, setItems] = useState<FeedItem[] | null>(null);
 
@@ -137,6 +138,7 @@ export function NotificationBell({ initialUnread, portal = false }: { initialUnr
     >
       {(close) => (
         <BellPanel
+          nav={nav}
           portal={portal}
           items={items}
           onOpen={onPanelOpen}
@@ -151,6 +153,7 @@ export function NotificationBell({ initialUnread, portal = false }: { initialUnr
 }
 
 function BellPanel({
+  nav,
   portal,
   items,
   unread,
@@ -158,7 +161,7 @@ function BellPanel({
   onMarkRead,
   onMarkAll,
   onClose,
-}: {
+}: FeedNavigation & {
   portal: boolean;
   items: FeedItem[] | null;
   unread: number;
@@ -197,7 +200,7 @@ function BellPanel({
           items.map((it) => {
             const href = portal
               ? it.relatedType === "TENANCY" && it.relatedId ? `/portal/tenancies/${encodeURIComponent(it.relatedId)}` : null
-              : notificationHref(it);
+              : notificationHref(it, nav);
             const tone = it.readAt
               ? "border-l-transparent"
               : it.urgent

@@ -4,7 +4,7 @@
 
 ## Choose a comparison
 
-A is the pre-Arch local snapshot at `453938f`. B is the Step 8 working branch. Record both commit IDs before each test. The reference is a repository snapshot and may differ from the current live site. Keep the browser, viewport, language, data and task prompt the same. Alternate which build appears first within each role. Mark the second attempt as repeat exposure.
+A is the pre-Arch local snapshot at `453938f`. For hands-on testing, B is the release candidate on `codex/arch-workflows`. Use the release study kit for screen reading and the running candidate for actions such as uploads and navigation. Record both commit IDs before each test. The reference is a repository snapshot and may differ from the current live site. Keep the browser, viewport, language, data and task prompt the same. Alternate which build appears first within each role. Mark the second attempt as repeat exposure.
 
 **Screen reading** — Open the standalone study in a browser. Let the participant choose their role. Owners can use English or Arabic. Participants read two versions of each task and answer without seeing a solution. Time runs from displaying a screen to **Ready to answer**. A second look, text view and switching tabs are flagged in the downloaded JSON. Help is self-reported. Do not score a quick answer as successful without checking its meaning. The study sends no responses anywhere.
 

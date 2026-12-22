@@ -1,8 +1,9 @@
 "use client";
 
 import { unstable_rethrow } from "next/navigation";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { RecordButton, RecordField, recordInputClass } from "@/components/record/kit";
+import { counterRentInput } from "@/lib/tenantCounterRent";
 import { MAX_UPLOAD_TOTAL_BYTES, MAX_UPLOAD_TOTAL_LABEL } from "@/lib/uploadLimits";
 import { respondToOfferAction, uploadTenancyDocumentAction, type PortalResult } from "./actions";
 
@@ -110,7 +111,7 @@ const send = { ACCEPT: "Confirm acceptance", COUNTER: "Send counteroffer", ASK: 
 const sending = { ACCEPT: "Recording acceptance…", COUNTER: "Sending counteroffer…", ASK: "Sending question…" };
 type Action = keyof typeof choices;
 
-export function OfferResponse({ tenancyId, offerId, terms }: { tenancyId: string; offerId: string; terms: string }) {
+export function OfferResponse({ tenancyId, offerId, children }: { tenancyId: string; offerId: string; children: ReactNode }) {
   const [action, choose] = useState<Action | null>(null);
   const { ready, submit, pending, result, saved: sent, interrupted, clear } = usePortalForm(respondToOfferAction,
     action === "ASK" ? "We couldn’t confirm your question. Check with management before sending it again."
@@ -119,6 +120,7 @@ export function OfferResponse({ tenancyId, offerId, terms }: { tenancyId: string
   const [schedule, setSchedule] = useState("");
   const [question, setQuestion] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
+  const headingId = useId();
   const previous = useRef<HTMLButtonElement | null>(null);
   useSavedRecord(result, action === "ASK" ? null : "#renewal");
 
@@ -143,7 +145,7 @@ export function OfferResponse({ tenancyId, offerId, terms }: { tenancyId: string
         ))}
       </div>
       {action && !sent && (
-        <form onSubmit={submit} className="space-y-3"
+        <form onSubmit={submit} aria-labelledby={headingId} className="space-y-3"
           onChange={() => { if (result && !interrupted) clear(); }}
           onKeyDown={(event) => {
             if (event.key === "Escape" && !pending && !event.nativeEvent.isComposing) {
@@ -154,15 +156,15 @@ export function OfferResponse({ tenancyId, offerId, terms }: { tenancyId: string
           <input type="hidden" name="tenancyId" value={tenancyId} />
           <input type="hidden" name="offerId" value={offerId} />
           <input type="hidden" name="action" value={action} />
-          <h3 ref={heading} tabIndex={-1} className="text-base font-semibold">{choices[action]}</h3>
+          <h3 id={headingId} ref={heading} tabIndex={-1} className="text-base font-semibold">{choices[action]}</h3>
           <Feedback result={result} focus />
           {interrupted && action !== "ASK" && <CheckRecord tenancyId={tenancyId} section="renewal" />}
-          {action === "ACCEPT" && <p className="text-sm">Confirming records your acceptance of {terms}. You cannot change this response here.</p>}
+          {action === "ACCEPT" && children}
           {action === "COUNTER" && (
             <div className="grid gap-3 sm:grid-cols-2">
               <RecordField label="Annual rent (AED)">
-                <input type="number" inputMode="decimal" name="annualRent" min="0.01" max="9999999999.99" step="0.01" required value={rent} disabled={pending}
-                  onChange={(e) => setRent(e.target.value)} className={`${recordInputClass} min-h-11`} />
+                <input {...counterRentInput} name="annualRent" value={rent} disabled={pending}
+                  onChange={(e) => setRent(e.target.value)} className={`${recordInputClass} figure min-h-11`} />
               </RecordField>
               <RecordField label="Payment schedule">
                 <input name="paymentSchedule" placeholder="4 cheques" required value={schedule} disabled={pending}

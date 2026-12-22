@@ -1,6 +1,7 @@
-import type { DocAccessAction, DocumentKind, Prisma, ScopeType } from "@prisma/client";
+import { DocumentKind } from "@prisma/client";
+import type { DocAccessAction, Prisma, ScopeType } from "@prisma/client";
 import { prisma } from "../db";
-import { type AuthzContext, isDelegateRole, require_, scope } from "../authz";
+import { type AuthzContext, AuthzError, isDelegateRole, require_, scope } from "../authz";
 import { resolveClientScopeIds, scopeMatchClauses } from "./clientScope";
 import { assertReadable, contactScopedWhere } from "./contactScope";
 import { assertDelegatePropertyId, clientSetScopedWhere, propertyIdOfScope } from "./delegateScope";
@@ -146,6 +147,10 @@ export async function logDocumentAccess(args: {
   });
 }
 
+export function parseDocumentKind(value: string | undefined) {
+  return Object.values(DocumentKind).find((kind) => kind === value);
+}
+
 export async function listDocuments(
   ctx: AuthzContext,
   opts?: { scopeType?: ScopeType; scopeId?: string; kind?: DocumentKind; includeArchived?: boolean },
@@ -192,8 +197,9 @@ export async function getDocument(
 }
 
 /** Issue a signed expiring URL and log the VIEW intent. */
-export async function getDocumentUrl(ctx: AuthzContext, id: string) {
+export async function getDocumentUrl(ctx: AuthzContext, id: string, requiredScope?: ScopeType) {
   const doc = await getDocument(ctx, id);
+  if (requiredScope && doc.scopeType !== requiredScope) throw new AuthzError("Not found", 404);
   await logDocumentAccess({
     workspaceId: ctx.workspaceId,
     documentId: id,

@@ -37,3 +37,11 @@ describe("notificationHref", () => {
     expect(notificationHref({ relatedType: null, relatedId: null, category: null })).toBeNull();
   });
 });
+
+it("uses only destinations available to the current role in the feed and bell", () => {
+  const item = { relatedType: "CLIENT", relatedId: "c1", category: "PAYMENTS" };
+  expect(notificationHref(item, [{ href: "/payments" }])).toBe("/payments");
+  expect(notificationHref(item, [{ href: "/clients" }])).toBe("/clients/c1");
+  expect(notificationHref(item, [{ href: "/properties" }])).toBeNull();
+  expect(notificationHref(item, [])).toBeNull();
+});

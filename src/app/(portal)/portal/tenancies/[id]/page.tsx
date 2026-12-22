@@ -4,25 +4,36 @@ import { WorkspaceHeader } from "@/components/record/WorkspaceHeader";
 import { formatAed } from "@/lib/money";
 import { requireCtx } from "@/server/auth/request";
 import { AuthzError, hasCapability, isPersonaRole } from "@/server/authz";
-import { todayInDubai } from "@/server/calculators/dates";
+import { renewalDate, todayInDubai } from "@/server/calculators/dates";
 import { excludeSettledRenewals } from "@/server/services/deadlines";
-import { listDocuments, getDocumentUrl } from "@/server/services/documents";
+import { listDocuments } from "@/server/services/documents";
 import { listTenancyReceipts } from "@/server/services/payments";
 import { paymentSummary } from "@/server/services/portalHome";
 import { listOffersForTenant } from "@/server/services/renewals";
 import { getTenancy } from "@/server/services/tenancies";
-import { DateStamp, PaymentFocus, Schedule, UpcomingDates, portalColumns, portalLink, propertyLabel } from "../../records";
+import { DateStamp, FileList, PaymentFocus, Schedule, UpcomingDates, portalColumns, portalLink, propertyLabel } from "../../records";
 import { RecordTarget } from "@/components/record/RecordTarget";
 import { AddDocument, OfferResponse } from "./TenancyForms";
 
 type Offers = Awaited<ReturnType<typeof listOffersForTenant>>;
 
-function Renewal({ tenancyId, offers, rent }: { tenancyId: string; offers: Offers; rent: number }) {
+function Renewal({ tenancyId, offers, rent, unit, currentEnd }: {
+  tenancyId: string; offers: Offers; rent: number; unit: string; currentEnd: Date;
+}) {
   const latest = offers.find((offer) => offer.canRespond) ?? offers[0];
   if (!latest) return null;
   const prior = offers.filter((offer) => offer.id !== latest.id);
   const amount = formatAed(String(latest.annualRent));
   const start = latest.proposedStartDate ?? latest.startDate;
+  const term = (
+    <>
+      {start ? <p>Starts <DateStamp date={start} /></p> : latest.canRespond && (
+        <p>Expected start <DateStamp date={renewalDate(currentEnd).date} /> based on the current tenancy end date.</p>
+      )}
+      {latest.proposedEndDate && <p>Ends <DateStamp date={latest.proposedEndDate} /></p>}
+      {latest.termMonths != null && <p>Term · <span className="figure">{latest.termMonths}</span> {latest.termMonths === 1 ? "month" : "months"}</p>}
+    </>
+  );
   const status = latest.status === "ACCEPTED" ? "Accepted" : latest.status === "COUNTERED" ? "Counteroffer recorded"
     : latest.status === "WITHDRAWN" ? "Withdrawn" : "Closed";
   return (
@@ -39,15 +50,24 @@ function Renewal({ tenancyId, offers, rent }: { tenancyId: string; offers: Offer
         <div><dt className="text-ink-muted">Payment schedule</dt><dd className="mt-1 text-base">{latest.paymentSchedule}</dd></div>
       </dl>
       <div className="space-y-1 text-sm text-ink-soft">
-        {start && <p>Starts <DateStamp date={start} /></p>}
-        {latest.proposedEndDate && <p>Ends <DateStamp date={latest.proposedEndDate} /></p>}
-        {latest.termMonths && <p>Term · <span className="figure">{latest.termMonths}</span> months</p>}
+        {term}
         {latest.paymentMethod && <p>Payment method · {latest.paymentMethod}</p>}
         {latest.note && <p className="whitespace-pre-wrap">{latest.note}</p>}
       </div>
       {latest.canRespond && (
-        <OfferResponse key={latest.id} tenancyId={tenancyId} offerId={latest.id}
-          terms={`version ${latest.version} at ${amount} per year, with the payment schedule “${latest.paymentSchedule}”`} />
+        <OfferResponse key={latest.id} tenancyId={tenancyId} offerId={latest.id}>
+          <div className="space-y-2 border-y border-rule py-3 text-sm">
+            <p className="font-semibold"><bdi>{unit}</bdi> · Version <span className="figure">{latest.version}</span></p>
+            <p><span className="figure font-semibold">{amount}</span> per year · <bdi>{latest.paymentSchedule}</bdi>
+              {latest.paymentMethod && <> · <bdi>{latest.paymentMethod}</bdi></>}</p>
+            <div className="space-y-1 text-ink-soft">{term}</div>
+            {latest.note && <p dir="auto" className="whitespace-pre-wrap">{latest.note}</p>}
+          </div>
+          <p className="text-sm leading-relaxed">
+            Confirming records your acceptance of this version. You cannot change your response here.
+            Signing the contract and registering it with Ejari are separate steps.
+          </p>
+        </OfferResponse>
       )}
       {!!prior.length && (
         <details className="mt-3 border-t border-rule">
@@ -83,7 +103,7 @@ export default async function TenancyDetailPage({ params, searchParams }: {
     listTenancyReceipts(ctx, id),
     excludeSettledRenewals(ctx.workspaceId, t.deadlines.filter((d) => d.workspaceId === ctx.workspaceId && d.dueAt >= today)),
   ]);
-  const files = await Promise.all(docs.map(async (doc) => ({ doc, url: (await getDocumentUrl(ctx, doc.id)).url })));
+  const unit = propertyLabel(t.property);
   const items = t.paymentItems.filter((item) => item.workspaceId === ctx.workspaceId);
   // Newest first. Do not replace a current receipt with an older attachment.
   const byItem = new Map<string, string>();
@@ -94,7 +114,7 @@ export default async function TenancyDetailPage({ params, searchParams }: {
     <RecordScope>
       <div className="max-w-[1440px] [overflow-wrap:anywhere]">
         <a href={back} className={`${portalLink} mb-1`}><span aria-hidden>←</span> Back to portal</a>
-        <WorkspaceHeader title={propertyLabel(t.property)}
+        <WorkspaceHeader title={unit}
           summary={<><DateStamp date={t.startDate} /> – <DateStamp date={t.endDate} /> · {t.ejariNo ? <>Ejari <span className="figure">{t.ejariNo}</span></> : "Ejari not recorded"}</>}
           actions={<Chip tone={archived ? "neutral" : "onfile"}>{archived ? "Archived" : t.status[0] + t.status.slice(1).toLowerCase().replaceAll("_", " ")}</Chip>} />
         {offers.some((offer) => offer.canRespond) && (
@@ -112,7 +132,7 @@ export default async function TenancyDetailPage({ params, searchParams }: {
               {!!items.length && <div className="border-t border-rule"><Schedule items={items} receipts={byItem} today={today} /></div>}
               <SheetNote>Seneschal records payment status and never holds or moves funds.</SheetNote>
             </Sheet>
-            {!!offers.length && <Renewal tenancyId={id} offers={offers} rent={Number(t.annualRent)} />}
+            {!!offers.length && <Renewal tenancyId={id} offers={offers} rent={Number(t.annualRent)} unit={unit} currentEnd={t.endDate} />}
           </div>
           <div className="min-w-0 space-y-5">
             <UpcomingDates dates={dates} today={today} detail />
@@ -120,17 +140,8 @@ export default async function TenancyDetailPage({ params, searchParams }: {
               <SheetHeading>
                 <RecordTarget id="documents" title="Documents" describedBy="document-count" />
               </SheetHeading>
-              <span className="sr-only" id="document-count">{files.length} {files.length === 1 ? "file" : "files"} on this tenancy</span>
-              {files.length ? <ul className="divide-y divide-rule">
-                {files.map(({ doc, url }) => (
-                  <li key={doc.id} className="py-1">
-                    <a href={url} target="_blank" rel="noreferrer" className={portalLink}>
-                      {doc.fileName}<span aria-hidden>↗</span><span className="sr-only"> (opens in a new tab)</span>
-                    </a>
-                    <p className="text-[13px] text-ink-muted">{doc.kind[0] + doc.kind.slice(1).toLowerCase().replaceAll("_", " ")}</p>
-                  </li>
-                ))}
-              </ul> : <SheetNote>No documents on this tenancy yet.</SheetNote>}
+              <span className="sr-only" id="document-count">{docs.length} {docs.length === 1 ? "file" : "files"} on this tenancy</span>
+              {docs.length ? <FileList files={docs} /> : <SheetNote>No documents on this tenancy yet.</SheetNote>}
               {!archived && hasCapability(ctx, "tenancies.upload") && <AddDocument tenancyId={id} />}
             </Sheet>
           </div>

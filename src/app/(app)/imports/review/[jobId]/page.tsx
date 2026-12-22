@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { CREATE_NEW_CONTACT } from "@/server/services/imports";
 import { notFound } from "next/navigation";
 import { requireCtx } from "@/server/auth/request";
@@ -13,19 +12,24 @@ import { listContacts } from "@/server/services/contacts";
 import { listClients } from "@/server/services/clients";
 import { listProperties } from "@/server/services/properties";
 import { normalizePartyName } from "@/server/services/imports";
-import { BackLink, Button, Field, FormGrid, FormSection, PageHeader, inputClass } from "@/components/ui";
+import { Callout, Chip, RecordField, RecordLinkButton, RecordScope, Sheet, SheetHeading, SheetNote, recordInputClass } from "@/components/record/kit";
+import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
+import { WorkspaceHeader } from "@/components/record/WorkspaceHeader";
+
 import { ExtractionReviewForm } from "./ExtractionReviewForm";
 import { rejectExtractionFormAction } from "./actions";
+
+const inputClass = `${recordInputClass} max-sm:!h-11`;
 
 // Extraction review is the OCR onboarding gate: proposed landlord, tenant, asset
 // and term, with existing-record matching. AI proposes; confirm writes the tenancy.
 
 function confidenceTone(c: number | undefined): string {
-  if (c == null) return "text-navy-300";
+  if (c == null) return "text-ink-muted";
   const pct = Math.round(c * 100);
-  if (pct >= 95) return "text-verde-700";
-  if (pct >= 85) return "text-amber-700";
-  return "text-claret-500";
+  if (pct >= 95) return "text-onfile";
+  if (pct >= 85) return "text-pending";
+  return "text-gap";
 }
 
 function fieldValue(field: ExtractedField | undefined): string {
@@ -61,35 +65,28 @@ function ProposedField({
 }) {
   const value = defaultValue ?? fieldValue(field);
   return (
-    <label className="block">
-      <span className="t-label mb-1 flex items-baseline justify-between gap-2 text-muted">
-        <span>
-          {label}
-          {required && (
-            <span className="ml-0.5 text-claret-500" aria-hidden="true">
-              *
-            </span>
-          )}
-        </span>
+    <div className="min-w-0">
+      <RecordField label={label} required={required} className="!min-w-0">
+        <input
+          name={name}
+          type={type ?? "text"}
+          required={required}
+          step={step ?? (type === "number" ? "any" : undefined)}
+          defaultValue={value}
+          placeholder={placeholder}
+          aria-describedby={`${name}-source`}
+          className={`${inputClass} ${type === "date" || type === "number" ? "figure" : ""}`}
+        />
+      </RecordField>
+      <p id={`${name}-source`} className="mt-1 text-xs leading-relaxed text-ink-muted [overflow-wrap:anywhere]">
         {field && (
-          <span className={`figure text-[11px] ${confidenceTone(field.confidence)}`}>
-            {Math.round(field.confidence * 100)}%
+          <span className={`figure mr-2 font-medium ${confidenceTone(field.confidence)}`}>
+            {Math.round(field.confidence * 100)}%<span className="sr-only"> confidence</span>
           </span>
         )}
-      </span>
-      <input
-        name={name}
-        type={type ?? "text"}
-        required={required}
-        step={step ?? (type === "number" ? "any" : undefined)}
-        defaultValue={value}
-        placeholder={placeholder}
-        className={inputClass}
-      />
-      <span className="t-caption mt-1 block text-muted">
-        {field?.source ? `“${field.source}”` : "Not found in the document — fill in if you know it."}
-      </span>
-    </label>
+        {field?.source ? `“${field.source}”` : field ? "No source excerpt." : required ? "Enter the value from the document." : "No value found."}
+      </p>
+    </div>
   );
 }
 
@@ -107,45 +104,47 @@ export default async function ExtractionReviewPage({
   } catch {
     notFound();
   }
-  if (job!.status !== "EXTRACTED" && job!.status !== "REVIEWING") {
+  const back = <RecordLinkButton href="/imports" variant="quiet" className="mb-2">← Import tenancies</RecordLinkButton>;
+  if (job.status !== "EXTRACTED" && job.status !== "REVIEWING") {
     return (
-      <>
-        <BackLink href="/imports" label="Import tenancies" />
-        <PageHeader title="Extraction job" subtitle={`This job is ${job!.status} and no longer reviewable.`} />
-      </>
+      <RecordScope>
+        {back}
+        <WorkspaceHeader title="Extraction job" summary={`This job is ${job.status.toLowerCase()}. Review is unavailable.`} />
+      </RecordScope>
     );
   }
 
-  const fields = (job!.rawOutput ?? {}) as unknown as ExtractionFields;
-  const [doc, contacts, clients, properties] = await Promise.all([
-    getDocument(ctx, job!.documentId),
-    listContacts(ctx),
-    listClients(ctx),
-    listProperties(ctx),
-  ]);
-
+  const fields = (job.rawOutput ?? {}) as unknown as ExtractionFields;
+  const doc = await getDocument(ctx, job.documentId);
+  const source = (
+    <span className="[overflow-wrap:anywhere]">
+      <a href={`/vault/${doc.id}`} target="_blank" rel="noopener noreferrer"
+        className="inline-flex min-h-11 max-w-full items-center font-medium text-ink underline underline-offset-4 sm:min-h-7">
+        {doc.fileName}<span className="sr-only"> (opens in a new tab)</span>
+      </a>
+      {job.model && ` · ${job.model}`}
+    </span>
+  );
+  const sample = job.model?.startsWith("mock-");
   if (!isTenancyShapedExtraction(fields)) {
     return (
-      <>
-        <BackLink href="/imports" label="Import tenancies" />
-        <PageHeader
-          eyebrow="Extraction"
-          title="Not a tenancy document"
-          subtitle={`${doc.fileName} didn’t yield a landlord, tenant or lease term. File it in the vault as supporting evidence — it will not create a tenancy.`}
-        />
-        <form action={rejectExtractionFormAction} className="max-w-3xl">
-          <input type="hidden" name="jobId" value={jobId} />
-          <div className="flex flex-wrap gap-3">
-            <Button type="submit" variant="danger">Reject extraction</Button>
-            <Link href={`/vault/${doc.id}`} className="text-sm text-navy-500 underline-offset-2 hover:underline">
-              Open in vault →
-            </Link>
-          </div>
-        </form>
-      </>
+      <RecordScope>
+        {back}
+        <WorkspaceHeader title="Not a tenancy document" summary={source} />
+        <Sheet className="max-w-3xl">
+          <SheetHeading>Supporting evidence</SheetHeading>
+          <SheetNote>{sample && "Sample mode uses recorded results. "}No lease term or Ejari number was found. The document can stay in the vault without creating a tenancy.</SheetNote>
+          <form action={rejectExtractionFormAction} className="mt-4 flex flex-wrap gap-3">
+            <input type="hidden" name="jobId" value={jobId} />
+            <RecordLinkButton href={`/vault/${doc.id}`}>Open in vault</RecordLinkButton>
+            <RecordSubmitButton variant="danger" pendingLabel="Rejecting…">Reject extraction</RecordSubmitButton>
+          </form>
+        </Sheet>
+      </RecordScope>
     );
   }
 
+  const [contacts, clients, properties] = await Promise.all([listContacts(ctx), listClients(ctx), listProperties(ctx)]);
   const owners = contacts.filter((c) => c.kind === "OWNER" || c.kind === "CLIENT");
   const tenants = contacts.filter((c) => c.kind === "TENANT");
   const landlordName = fieldValue(fields.landlordName);
@@ -175,62 +174,41 @@ export default async function ExtractionReviewPage({
   }[];
 
   return (
-    <>
-      <BackLink href="/imports" label="Import tenancies" />
-      <PageHeader
-        eyebrow="Scan · review · commit"
-        title="Review extracted tenancy"
-        subtitle="The model proposes landlord, tenant, asset and term from the document. You confirm — including whether each party is new or already on file. Nothing is written until you confirm."
-      />
-
-      <ol className="mb-8 max-w-3xl space-y-2 border-b border-line pb-6 text-sm text-navy-700">
-        <li>
-          <span className="figure text-xs text-navy-700">1</span>
-          <span className="ml-2">
-            Scan — proposed from{" "}
-            <Link href={`/vault/${doc.id}`} className="text-navy-700 underline underline-offset-2">
-              {doc.fileName}
-            </Link>
-            {job!.model ? ` · ${job!.model}` : ""}
-          </span>
-        </li>
-        <li>
-          <span className="figure text-xs text-navy-700">2</span>
-          <span className="ml-2">Review — match or create the landlord and tenant, then check the asset and term (this screen).</span>
-        </li>
-        <li>
-          <span className="figure text-xs text-navy-700">3</span>
-          <span className="ml-2">Commit — writes the property, tenancy, parties, cheques and deadlines together.</span>
-        </li>
-      </ol>
-
-      <div className="mb-6 flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-        <span className="t-label">Confidence</span>
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-verde-500" />
-          ≥95% — reads clean, verify at a glance
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-navy-500" />
-          85–94% — check against the source snippet
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-claret-500" />
-          &lt;85% — likely needs correcting
-        </span>
+    <RecordScope>
+      {back}
+      <WorkspaceHeader title="Review extracted tenancy" summary={source} />
+      {sample && (
+        <div className="mb-4">
+          <Callout role="note" tone="pending" title="Sample extraction">
+            These suggestions come from a recorded demo. Confirming creates records in this workspace.
+          </Callout>
+        </div>
+      )}
+      <div className="mb-4 rounded-md border border-sheet-line bg-white px-5 pt-4 sm:px-6">
+        <SheetHeading>Check against the source</SheetHeading>
+        <SheetNote>Compare each suggestion with the document. The percentage shows extraction confidence.</SheetNote>
+        <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
+          <Chip tone="onfile">95% or higher · Verify</Chip>
+          <Chip tone="pending">85–94% · Check closely</Chip>
+          <Chip tone="gap">Below 85% · Check for errors</Chip>
+        </div>
+        <nav aria-label="Review sections" className="mt-3 flex flex-wrap gap-x-5 border-t border-rule">
+          {["Parties", "Property", "Contract", "Payments"].map((section, i) => (
+            <a key={section} href={`#review-${i}`} className="inline-flex min-h-11 items-center gap-2 text-[13px] font-medium underline-offset-4 hover:underline">
+              <span className="figure text-ink-muted">{i + 1}</span>{section}
+            </a>
+          ))}
+        </nav>
       </div>
-
-      <ExtractionReviewForm jobId={jobId}>
-        <FormSection eyebrow="1 · Parties" title="Landlord and tenant">
-          <p className="mb-4 text-xs text-muted">
-            Pick an existing contact when the name already matches the directory. Leave the dropdown on
-            “create new” to take them onto the record from the extracted name.
-          </p>
+      <ExtractionReviewForm jobId={jobId} sample={sample}>
+        <Sheet label="Landlord and tenant">
+          <h2 id="review-0" tabIndex={-1} className="mb-2 scroll-mt-24 font-slab text-[19px] font-semibold">Landlord and tenant</h2>
+          <SheetNote className="mb-4">Check the suggested contacts. Choose “Create new” to use the details below for a new contact.</SheetNote>
           <div className="grid gap-8 lg:grid-cols-2">
-            <div>
-              <h3 className="mb-3 text-sm font-semibold text-navy-900">Landlord · owner / lessor</h3>
-              <Field
-                label="Use existing contact"
+            <div className="min-w-0">
+              <h3 className="mb-3 text-sm font-semibold text-ink">Landlord · owner / lessor</h3>
+              <RecordField className="!min-w-0 [overflow-wrap:anywhere]"
+                label="Landlord contact"
                 hint={
                   landlordMatch
                     ? `Matched “${landlordMatch.name}” in the directory — confirm or create new.`
@@ -240,9 +218,9 @@ export default async function ExtractionReviewPage({
                 <select
                   name="landlordContactId"
                   className={inputClass}
-                  defaultValue={landlordMatch?.id ?? ""}
+                  defaultValue={landlordMatch?.id ?? CREATE_NEW_CONTACT}
                 >
-                  <option value={CREATE_NEW_CONTACT}>— create new below —</option>
+                  <option value={CREATE_NEW_CONTACT}>Create new</option>
                   {owners.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -250,20 +228,20 @@ export default async function ExtractionReviewPage({
                     </option>
                   ))}
                 </select>
-              </Field>
-              <FormGrid className="mt-4" cols={1}>
+              </RecordField>
+              <div className="mt-4 grid gap-4">
                 <ProposedField name="ll_name" label="Owner name" field={fields.landlordName} placeholder="Al Noor Properties LLC" />
                 <ProposedField name="ll_emiratesId" label="Emirates ID" field={fields.landlordEmiratesId} placeholder="784-…" />
                 <ProposedField name="ll_email" label="Email" field={fields.landlordEmail} type="email" />
                 <ProposedField name="ll_phone" label="Phone" field={fields.landlordPhone} />
                 <ProposedField name="ll_company" label="Company" field={fields.landlordCompany} />
                 <ProposedField name="ll_licenseNo" label="License no" field={fields.landlordLicenseNo} />
-              </FormGrid>
+              </div>
             </div>
-            <div>
-              <h3 className="mb-3 text-sm font-semibold text-navy-900">Tenant</h3>
-              <Field
-                label="Use existing contact"
+            <div className="min-w-0">
+              <h3 className="mb-3 text-sm font-semibold text-ink">Tenant</h3>
+              <RecordField className="!min-w-0 [overflow-wrap:anywhere]"
+                label="Tenant contact"
                 hint={
                   tenantMatch
                     ? `Matched “${tenantMatch.name}” in the directory — confirm or create new.`
@@ -273,9 +251,9 @@ export default async function ExtractionReviewPage({
                 <select
                   name="tenantContactId"
                   className={inputClass}
-                  defaultValue={tenantMatch?.id ?? ""}
+                  defaultValue={tenantMatch?.id ?? CREATE_NEW_CONTACT}
                 >
-                  <option value={CREATE_NEW_CONTACT}>— create new below —</option>
+                  <option value={CREATE_NEW_CONTACT}>Create new</option>
                   {tenants.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -283,21 +261,22 @@ export default async function ExtractionReviewPage({
                     </option>
                   ))}
                 </select>
-              </Field>
-              <FormGrid className="mt-4" cols={1}>
+              </RecordField>
+              <div className="mt-4 grid gap-4">
                 <ProposedField name="tn_name" label="Tenant name" field={fields.tenantName} placeholder="Ricardo Fernandes" />
                 <ProposedField name="tn_emiratesId" label="Emirates ID" field={fields.tenantEmiratesId} placeholder="784-…" />
                 <ProposedField name="tn_email" label="Email" field={fields.tenantEmail} type="email" />
                 <ProposedField name="tn_phone" label="Phone" field={fields.tenantPhone} />
                 <ProposedField name="tn_nationality" label="Nationality" field={fields.tenantNationality} />
                 <ProposedField name="tn_company" label="Company" field={fields.tenantCompany} />
-              </FormGrid>
+              </div>
             </div>
           </div>
-        </FormSection>
+        </Sheet>
 
-        <FormSection eyebrow="2 · Asset" title="Property">
-          <Field
+        <Sheet label="Property">
+          <h2 id="review-1" tabIndex={-1} className="mb-3 scroll-mt-24 font-slab text-[19px] font-semibold">Property</h2>
+          <RecordField className="!min-w-0"
             label="Use existing property"
             hint={
               propertyMatch
@@ -306,7 +285,7 @@ export default async function ExtractionReviewPage({
             }
           >
             <select name="propertyId" className={inputClass} defaultValue={propertyMatch?.id ?? ""}>
-              <option value="">— create new below —</option>
+              <option value="">Create new</option>
               {properties.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.community}
@@ -315,9 +294,9 @@ export default async function ExtractionReviewPage({
                 </option>
               ))}
             </select>
-          </Field>
-          <FormGrid className="mt-4">
-            <Field label="Client">
+          </RecordField>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <RecordField className="!min-w-0" label="Client">
               <select name="clientPrincipalId" className={inputClass} defaultValue={defaultClientId}>
                 <option value="">—</option>
                 {clients.map((c) => (
@@ -326,7 +305,7 @@ export default async function ExtractionReviewPage({
                   </option>
                 ))}
               </select>
-            </Field>
+            </RecordField>
             <ProposedField name="usage" label="Usage" field={fields.usage} placeholder="Residential" />
             <ProposedField name="community" label="Community / location" field={fields.community} required placeholder="Dubai Marina" />
             <ProposedField name="building" label="Building" field={fields.building} />
@@ -334,11 +313,12 @@ export default async function ExtractionReviewPage({
             <ProposedField name="propertyType" label="Property type" field={fields.propertyType} />
             <ProposedField name="bedrooms" label="Bedrooms" field={fields.bedrooms} type="number" step="1" />
             <ProposedField name="dewaPremiseNo" label="DEWA premises no" field={fields.dewaPremiseNo} />
-          </FormGrid>
-        </FormSection>
+          </div>
+        </Sheet>
 
-        <FormSection eyebrow="3 · Term" title="Contract">
-          <FormGrid>
+        <Sheet label="Contract">
+          <h2 id="review-2" tabIndex={-1} className="mb-3 scroll-mt-24 font-slab text-[19px] font-semibold">Contract</h2>
+          <div className="grid gap-4 sm:grid-cols-2">
             <ProposedField name="ejariNo" label="Ejari no" field={fields.ejariNo} />
             <ProposedField name="noticePeriodDays" label="Notice period (days)" field={fields.noticePeriodDays} type="number" step="1" />
             <ProposedField name="startDate" label="Start date" field={fields.startDate} type="date" required />
@@ -346,86 +326,54 @@ export default async function ExtractionReviewPage({
             <ProposedField name="annualRent" label="Annual rent (AED)" field={fields.annualRent} type="number" required />
             <ProposedField name="depositAmount" label="Security deposit (AED)" field={fields.depositAmount} type="number" />
             <ProposedField name="paymentTermsNote" label="Mode of payment" field={fields.paymentTermsNote} placeholder="Four (4) cheques" />
-          </FormGrid>
-        </FormSection>
+          </div>
+        </Sheet>
 
-        <FormSection eyebrow="4 · Cheques" title="Payment schedule">
+        <Sheet label="Payment schedule">
+          <h2 id="review-3" tabIndex={-1} className="mb-3 scroll-mt-24 font-slab text-[19px] font-semibold">Payment schedule</h2>
+          <SheetNote className="mb-3">Seneschal records payments and never holds funds.</SheetNote>
           {paymentItems.length > 0 ? (
             <>
-              <p className={`mb-3 t-caption ${confidenceTone(fields.paymentItems?.confidence)}`}>
-                {fields.paymentItems
-                  ? `${Math.round(fields.paymentItems.confidence * 100)}% confidence`
-                  : ""}
-                {fields.paymentItems?.source ? ` · “${fields.paymentItems.source}”` : ""}
+              <p className="mb-3 text-[13px] text-ink-soft [overflow-wrap:anywhere]">
+                <span className={`figure ${confidenceTone(fields.paymentItems.confidence)}`}>
+                  {Math.round(fields.paymentItems.confidence * 100)}% confidence
+                </span>
+                {fields.paymentItems.source && ` · “${fields.paymentItems.source}”`}
               </p>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="t-th text-left text-muted">
-                      <th className="py-1">#</th>
-                      <th>Due</th>
-                      <th>Amount</th>
-                      <th>Cheque</th>
-                      <th>Bank</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {paymentItems.map((item, i) => (
-                      <tr key={item.seq} className="border-t border-ivory-200">
-                        <td className="py-1.5 pr-2">
-                          <input type="hidden" name={`pay_${i}_seq`} value={item.seq} />
-                        {/* The contract's instrument is extracted; round-trip it so a
-                            transfer or DDS schedule is not recorded as cheques. */}
-                        <input type="hidden" name={`pay_${i}_instrument`} value={item.instrument ?? "CHEQUE"} />
-                          <span className="figure">{item.seq}</span>
-                        </td>
-                        <td className="pr-2">
-                          <input
-                            name={`pay_${i}_dueDate`}
-                            type="date"
-                            defaultValue={item.dueDate}
-                            className={inputClass}
-                          />
-                        </td>
-                        <td className="pr-2">
-                          <input
-                            name={`pay_${i}_amount`}
-                            type="number"
-                            step="0.01"
-                            defaultValue={item.amount}
-                            className={inputClass}
-                          />
-                        </td>
-                        <td className="pr-2">
-                          <input
-                            name={`pay_${i}_chequeNo`}
-                            defaultValue={item.chequeNo ?? ""}
-                            className={inputClass}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            name={`pay_${i}_bank`}
-                            defaultValue={item.bank ?? ""}
-                            className={inputClass}
-                          />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {paymentItems.map((item, i) => (
+                <fieldset key={i} className="min-w-0 border-t border-rule pb-4 last:pb-0">
+                  <legend className="py-3 pr-3 text-sm font-semibold">
+                    Payment {item.seq} · {(item.instrument ?? "CHEQUE").replaceAll("_", " ").toLowerCase()}
+                  </legend>
+                  <input type="hidden" name={`pay_${i}_seq`} value={item.seq} />
+                  <input type="hidden" name={`pay_${i}_instrument`} value={item.instrument ?? "CHEQUE"} />
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <RecordField label="Due date" className="!min-w-0">
+                      <input name={`pay_${i}_dueDate`} type="date" defaultValue={item.dueDate} className={`figure ${inputClass}`} />
+                    </RecordField>
+                    <RecordField label="Amount (AED)" className="!min-w-0">
+                      <input name={`pay_${i}_amount`} type="number" step="0.01" defaultValue={item.amount} className={`figure ${inputClass}`} />
+                    </RecordField>
+                    <RecordField label="Cheque number" className="!min-w-0">
+                      <input name={`pay_${i}_chequeNo`} defaultValue={item.chequeNo ?? ""} className={inputClass} />
+                    </RecordField>
+                    <RecordField label="Bank" className="!min-w-0">
+                      <input name={`pay_${i}_bank`} defaultValue={item.bank ?? ""} className={inputClass} />
+                    </RecordField>
+                  </div>
+                </fieldset>
+              ))}
             </>
           ) : (
-            <Field
+            <RecordField className="!min-w-0"
               label="Generate cheques (count)"
               hint="No schedule was found in the document. Leave blank to add cheques later, or split the annual rent evenly across this many cheques."
             >
               <input name="chequeCount" type="number" min="0" max="12" className={inputClass} placeholder="4" />
-            </Field>
+            </RecordField>
           )}
-        </FormSection>
+        </Sheet>
       </ExtractionReviewForm>
-    </>
+    </RecordScope>
   );
 }

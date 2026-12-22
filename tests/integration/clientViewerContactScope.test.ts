@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMember, makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
+import { addMember, makeWorkspace, resetDb, type TestActor } from "../helpers";
 import * as clients from "@/server/services/clients";
 import * as contacts from "@/server/services/contacts";
 import * as properties from "@/server/services/properties";
@@ -110,6 +110,25 @@ describe("CLIENT_VIEWER contact scope (F1)", () => {
     expect(ids).not.toContain(B.vendorContactId);
     await expect(contacts.getContact(CV.ctx, A.vendorContactId)).resolves.toMatchObject({ id: A.vendorContactId });
     await expect(contacts.getContact(CV.ctx, B.vendorContactId)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("a shared vendor's file shows only the viewer's own proof requests", async () => {
+    const sibling = await properties.createProperty(W.ctx, {
+      clientPrincipalId: B.clientId,
+      assignedAgentId: A.vendorContactId,
+      community: "Beluga Gardens",
+    });
+    const other = await proofs.createProofRequest(W.ctx, {
+      scopeType: "PROPERTY",
+      scopeId: sibling.id,
+      title: "Beluga repairs",
+      requiredEvidence: "Signed invoice",
+      assignedContactId: A.vendorContactId,
+    });
+    const viewer = await contacts.getContactDetail(CV.ctx, A.vendorContactId);
+    expect(viewer.proofRequests.map((request) => request.scopeId)).toEqual([A.propertyId]);
+    const operator = await contacts.getContactDetail(W.ctx, A.vendorContactId);
+    expect(operator.proofRequests.map((request) => request.id)).toContain(other.id);
   });
 
   it("getContactDetail on a sibling client's contact 404s", async () => {

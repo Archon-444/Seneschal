@@ -13,7 +13,8 @@ import { UploadProofForm } from "./UploadProofForm";
 import { TenantOfferForm } from "./TenantOfferForm";
 import { ApprovalForm } from "./ApprovalForm";
 import { EnquiryForm } from "./EnquiryForm";
-import { Bi, BiLine, LinkShell, Sheet, Stamp, TermRow, valueLocale, type DecisionSummary } from "./parts";
+import { Bi, BiLine, LinkShell, PaymentTerms, Sheet, Stamp, TermRow, valueLocale, type DecisionSummary } from "./parts";
+import { linkPaymentTerms } from "./paymentTerms";
 
 // Public secure-link pages: tenant renewal offers, owner sign-offs, external
 // proof uploads. No login; the token lives only in the URL and is never logged
@@ -237,7 +238,7 @@ export default async function ExternalLinkPage({
     const summary = {
       unit: offer.unit, version: offer.version, annualRent: offer.proposedRent, term,
       startInferred: !offer.proposedStartDate,
-      payment: [offer.paymentSchedule, offer.paymentMethod].filter(Boolean).join(" · "),
+      payment: linkPaymentTerms(offer),
     };
     const reference = offer.permittedMax ?? offer.marketRentAvg;
     const position = renderTenantOfferPositionNote({
@@ -261,7 +262,7 @@ export default async function ExternalLinkPage({
                 )}
               </TermRow>
               <TermRow label={COPY.payment} lang={lang}>
-                <bdi>{summary.payment}</bdi>
+                <PaymentTerms payment={summary.payment} lang={lang} />
               </TermRow>
               {reference != null && (
                 <TermRow label={offer.permittedMax != null ? COPY.indexMaximum : COPY.indexAverage} lang={lang}>
@@ -303,7 +304,7 @@ export default async function ExternalLinkPage({
     ].filter(Boolean).join(" · ") || one(COPY.termMissing, lang);
     const summary = {
       unit: approval.unit, requester: approval.requester, version: approval.version, annualRent: approval.annualRent,
-      payment: [approval.paymentSchedule, approval.paymentMethod].filter(Boolean).join(" · "), term,
+      payment: linkPaymentTerms(approval), term,
     };
     return (
       <LinkShell lang={lang} decision>
@@ -314,7 +315,7 @@ export default async function ExternalLinkPage({
                 <span className="figure">{term}</span>
               </TermRow>
               <TermRow label={COPY.payment} lang={lang}>
-                <bdi>{summary.payment}</bdi>
+                <PaymentTerms payment={summary.payment} lang={lang} />
               </TermRow>
               <TermRow label={COPY.party} lang={lang}>
                 <Bi pair={approval.party === "LANDLORD" ? COPY.partyLandlord : COPY.partyTenant} lang={lang} />

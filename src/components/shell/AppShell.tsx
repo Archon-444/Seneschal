@@ -263,7 +263,7 @@ export function AppShell({
               }
             </Dropdown>
           )}
-          <NotificationBell initialUnread={initialUnread} portal={portal} />
+          <NotificationBell nav={nav} initialUnread={initialUnread} portal={portal} />
           <UserMenu
             name={user.name}
             email={user.email}

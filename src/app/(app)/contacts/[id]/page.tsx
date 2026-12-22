@@ -1,11 +1,15 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireCtx } from "@/server/auth/request";
+import { AuthzError, hasCapability } from "@/server/authz";
+import { formatDubaiDate } from "@/server/calculators/dates";
 import { getContactDetail } from "@/server/services/contacts";
 import { hasActiveMessagingConsent } from "@/server/services/consent";
-import { roleHas } from "@/server/capabilities";
-import { Badge, BackLink, Card, DubaiDate, EmptyState, Money, PageHeader, Table, Td } from "@/components/ui";
-import { SubmitButton } from "@/components/SubmitButton";
+import { Chip, Figure, RecordScope, Sheet, SheetHeading, SheetNote } from "@/components/record/kit";
+import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
+import { WorkspaceHeader } from "@/components/record/WorkspaceHeader";
+import { PortfolioList, portfolioName, portfolioRow } from "../../_components/PortfolioList";
+import { ProofStatus } from "../../proofs/ProofStatus";
 import {
   grantMessagingConsentAction,
   revokeMessagingConsentAction,
@@ -13,139 +17,180 @@ import {
   revokeLandlordVerificationAction,
 } from "../../actions";
 
-export default async function ContactDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
-  const ctx = await requireCtx();
+const contractColumns = "lg:grid-cols-[minmax(0,1.4fr)_7rem_8.5rem_minmax(0,1fr)]";
+const proofColumns = "lg:grid-cols-[minmax(0,1fr)_8rem_8rem]";
 
+export default async function ContactDetailPage({ params, searchParams }: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ q?: string }>;
+}) {
+  const { id } = await params;
+  const query = await searchParams;
+  const q = typeof query.q === "string" ? query.q.trim() : "";
+  const ctx = await requireCtx();
   let detail;
   try {
     detail = await getContactDetail(ctx, id);
-  } catch {
-    notFound();
+  } catch (error) {
+    if (error instanceof AuthzError) notFound();
+    throw error;
   }
-  const { contact, tenancies, proofRequests } = detail!;
-  const canMessage = roleHas(ctx.role, "messaging.manage");
-  const messagingOptedIn = contact.phone ? await hasActiveMessagingConsent({ contactId: contact.id }) : false;
-  const canVerify = roleHas(ctx.role, "landlords.verify") && contact.kind === "OWNER";
+  const { contact, tenancies, proofRequests } = detail;
+  const canMessage = hasCapability(ctx, "messaging.manage") && !!contact.phone;
+  const messagingOptedIn = canMessage && await hasActiveMessagingConsent({ contactId: id }, ctx.workspaceId);
+  const canVerify = hasCapability(ctx, "landlords.verify") && contact.kind === "OWNER";
   const isVerified = !!contact.verifiedAt;
-
-  const roleFor = (t: (typeof tenancies)[number]) =>
-    t.landlordContactId === id ? "Landlord" : t.tenantContactId === id ? "Tenant" : "Party";
+  const canSelectContract = hasCapability(ctx, "payments.read");
+  const kind = contact.kind[0] + contact.kind.slice(1).toLowerCase().replaceAll("_", " ");
+  const facts = [
+    { label: "Email", value: contact.email },
+    { label: "Phone", value: contact.phone, figure: true },
+    { label: "Emirates ID", value: contact.emiratesId, figure: true },
+    { label: "Nationality", value: contact.nationality },
+    { label: "License no", value: contact.licenseNo, figure: true },
+    { label: "Licensing authority", value: contact.licensingAuthority },
+  ];
 
   return (
-    <>
-      <BackLink href="/contacts" label="All contacts" />
-      <PageHeader
-        eyebrow={contact.kind}
-        title={contact.name}
-        subtitle={contact.company ?? undefined}
-        actions={isVerified ? <Badge value="VERIFIED LANDLORD" /> : undefined}
-      />
-
-      {canVerify && (
-        <Card className="mb-6 max-w-3xl">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-medium text-navy-900">Landlord verification</div>
-              <div className="text-xs text-muted">
-                {isVerified ? (
-                  <>Verified{contact.verifiedAt ? <> on <DubaiDate value={contact.verifiedAt} /></> : ""} — owns/controls the units they list.</>
-                ) : (
-                  "Not yet verified. Confirm identity and ownership before their listings carry the verified mark."
-                )}
+    <RecordScope>
+      <div className="max-w-5xl [overflow-wrap:anywhere]">
+        <a href={q ? `/contacts?q=${encodeURIComponent(q)}` : "/contacts"}
+          className="mb-2 inline-flex min-h-11 items-center text-[13px] text-ink-soft underline underline-offset-2 hover:text-ink sm:min-h-6">
+          {q ? "Back to contact search" : "All contacts"}
+        </a>
+        <WorkspaceHeader
+          title={contact.name}
+          summary={<>{kind}{contact.company && ` · ${contact.company}`}</>}
+          actions={isVerified && <Chip tone="onfile">Verified landlord</Chip>}
+        />
+        <Sheet label="Contact details">
+          <SheetHeading>Contact details</SheetHeading>
+          <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+            {facts.map(({ label, value, figure }) => (
+              <div key={label} className="min-w-0">
+                <dt className="text-[13px] text-ink-soft">{label}</dt>
+                <dd className={figure ? "figure" : undefined}>{value ?? "—"}</dd>
               </div>
-            </div>
-            <form action={isVerified ? revokeLandlordVerificationAction : verifyLandlordAction}>
-              <input type="hidden" name="contactId" value={contact.id} />
-              <SubmitButton variant={isVerified ? "secondary" : "primary"} pendingLabel="Saving…">
-                {isVerified ? "Revoke verification" : "Verify landlord"}
-              </SubmitButton>
-            </form>
-          </div>
-        </Card>
-      )}
-
-      <Card className="mb-6 max-w-3xl">
-        <div className="grid grid-cols-2 gap-x-8 gap-y-3 text-sm lg:grid-cols-3">
-          <Detail label="Emirates ID">{contact.emiratesId ?? "—"}</Detail>
-          <Detail label="Nationality">{contact.nationality ?? "—"}</Detail>
-          <Detail label="Email">{contact.email ?? "—"}</Detail>
-          <Detail label="Phone"><span className="figure">{contact.phone ?? "—"}</span></Detail>
-          <Detail label="License no">{contact.licenseNo ?? "—"}</Detail>
-          <Detail label="Licensing authority">{contact.licensingAuthority ?? "—"}</Detail>
-        </div>
-        {contact.notes && <p className="mt-4 text-sm text-muted">{contact.notes}</p>}
-      </Card>
-
-      {canMessage && contact.phone && (
-        <Card className="mb-6 max-w-3xl">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-medium text-navy-900">WhatsApp messaging</div>
-              <div className="text-xs text-muted">
-                {messagingOptedIn
-                  ? "Opted in — eligible for WhatsApp where enabled. Email otherwise."
-                  : "Not opted in — notifications go by email."}
-              </div>
-            </div>
-            <form action={messagingOptedIn ? revokeMessagingConsentAction : grantMessagingConsentAction}>
-              <input type="hidden" name="contactId" value={contact.id} />
-              <SubmitButton variant={messagingOptedIn ? "secondary" : "primary"} pendingLabel="Saving…">
-                {messagingOptedIn ? "Revoke consent" : "Record opt-in"}
-              </SubmitButton>
-            </form>
-          </div>
-        </Card>
-      )}
-
-      <h2 className="mb-3 text-base font-semibold text-navy-900">Contracts</h2>
-      {tenancies.length === 0 ? (
-        <EmptyState title="No contracts" message="This contact is not a party to any tenancy yet." />
-      ) : (
-        <Table stack headers={["Role", "Property", "Term", "Rent", "Ejari"]}>
-          {tenancies.map((t) => (
-            <tr key={t.id}>
-              <Td label="Role"><Badge value={roleFor(t).toUpperCase()} /></Td>
-              <Td label="Property">
-                <Link href={`/properties/${t.propertyId}`} className="text-navy-900 hover:underline">
-                  {t.property.community}{t.property.unitNo ? ` · ${t.property.unitNo}` : ""}
-                </Link>
-              </Td>
-              <Td label="Term" className="whitespace-nowrap text-xs">
-                <DubaiDate value={t.startDate} /> → <DubaiDate value={t.endDate} />
-              </Td>
-              <Td label="Rent"><Money amount={String(t.annualRent)} /></Td>
-              <Td label="Ejari" className="figure text-xs">{t.ejariNo ?? "—"}</Td>
-            </tr>
-          ))}
-        </Table>
-      )}
-
-      {proofRequests.length > 0 && (
-        <>
-          <h2 className="font-semibold mt-8 mb-3 text-xl text-navy-900">Assigned proof requests</h2>
-          <Table stack headers={["Request", "Due", "Status"]}>
-            {proofRequests.map((r) => (
-              <tr key={r.id}>
-                <Td label="Request">
-                  <Link href={`/proofs/${r.id}`} className="text-navy-900 hover:underline">{r.title}</Link>
-                </Td>
-                <Td label="Due">{r.dueAt ? <DubaiDate value={r.dueAt} /> : "—"}</Td>
-                <Td label="Status"><Badge value={r.status} /></Td>
-              </tr>
             ))}
-          </Table>
-        </>
-      )}
-    </>
-  );
-}
+          </dl>
+          {contact.notes && <p className="mt-4 whitespace-pre-line text-sm text-ink-soft">{contact.notes}</p>}
 
-function Detail({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <div className="text-[12px] text-muted">{label}</div>
-      <div className="mt-0.5 text-navy-900">{children}</div>
-    </div>
+          {canVerify && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
+              <div className="min-w-0 flex-[1_1_20rem]">
+                <SheetHeading level={3} className="!mb-1">Landlord verification</SheetHeading>
+                <SheetNote>
+                  {contact.verifiedAt
+                    ? <>Identity and ownership verified on <span className="figure">{formatDubaiDate(contact.verifiedAt)}</span>.</>
+                    : "Confirm identity and ownership before verifying this landlord."}
+                </SheetNote>
+              </div>
+              <form action={isVerified ? revokeLandlordVerificationAction : verifyLandlordAction}>
+                <input type="hidden" name="contactId" value={id} />
+                <RecordSubmitButton variant={isVerified ? "secondary" : "primary"} pendingLabel="Saving…">
+                  {isVerified ? "Revoke verification" : "Verify landlord"}
+                </RecordSubmitButton>
+              </form>
+            </div>
+          )}
+          {canMessage && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
+              <div className="min-w-0 flex-[1_1_20rem]">
+                <SheetHeading level={3} className="!mb-1">WhatsApp messaging</SheetHeading>
+                <SheetNote>
+                  {messagingOptedIn
+                    ? "Opted in. Notifications use WhatsApp where enabled, otherwise email."
+                    : "Email only. Record an opt-in after the contact agrees to WhatsApp messages."}
+                </SheetNote>
+              </div>
+              <form action={messagingOptedIn ? revokeMessagingConsentAction : grantMessagingConsentAction}>
+                <input type="hidden" name="contactId" value={id} />
+                <RecordSubmitButton variant="secondary" pendingLabel="Saving…">
+                  {messagingOptedIn ? "Revoke consent" : "Record opt-in"}
+                </RecordSubmitButton>
+              </form>
+            </div>
+          )}
+        </Sheet>
+
+        <section className="mt-6">
+          <SheetHeading meta={<span className="figure">{tenancies.length}</span>}>Contracts</SheetHeading>
+          {tenancies.length ? (
+            <PortfolioList
+              label="Contracts"
+              columns={contractColumns}
+              headings={<><span>Property &amp; role</span><span>Term</span><span className="text-right">Annual rent</span><span>Ejari</span></>}
+            >
+              {tenancies.map((tenancy) => {
+                const { property } = tenancy;
+                const archived = tenancy.archivedAt || tenancy.status === "ARCHIVED";
+                const role = tenancy.landlordContactId === id ? "Landlord" : "Tenant";
+                const fields = (
+                  <>
+                    <span>
+                      <span className={archived ? "font-semibold" : portfolioName}>
+                        {[property.community, property.building, property.unitNo].filter(Boolean).join(" · ")}
+                      </span>
+                      <span className="mt-0.5 block text-[13px] text-ink-soft">
+                        {role}{archived ? " · Archived tenancy" : !canSelectContract ? " · View property" : ""}
+                      </span>
+                    </span>
+                    <span className="text-[13px]">
+                      <span className="sr-only">Term </span>
+                      <span className="figure">{formatDubaiDate(tenancy.startDate)}</span>
+                      <span className="lg:sr-only"> to </span>
+                      <span className="figure lg:block">{formatDubaiDate(tenancy.endDate)}</span>
+                    </span>
+                    <span className="text-[13px] lg:text-right">
+                      <span className="text-ink-soft lg:sr-only">Annual rent </span>
+                      <Figure amount={Number(tenancy.annualRent)} />
+                    </span>
+                    <span className="text-[13px]">
+                      <span className="text-ink-soft lg:sr-only">Ejari </span>
+                      <span className="figure">{tenancy.ejariNo ?? "—"}</span>
+                    </span>
+                  </>
+                );
+                // The property file only honours a specific tenancy for payment readers.
+                const suffix = canSelectContract ? `?tab=tenancy&tenancyId=${tenancy.id}` : "";
+                return (
+                  <li key={tenancy.id}>
+                    {archived ? <div className={`${portfolioRow} ${contractColumns}`}>{fields}</div> : (
+                      <Link prefetch={false} href={`/properties/${property.id}${suffix}`} className={`group ${portfolioRow} ${contractColumns}`}>
+                        {fields}
+                      </Link>
+                    )}
+                  </li>
+                );
+              })}
+            </PortfolioList>
+          ) : (
+            <Sheet><SheetNote>No contracts for this contact in your view.</SheetNote></Sheet>
+          )}
+        </section>
+
+        {hasCapability(ctx, "proofs.read") && proofRequests.length > 0 && (
+          <section className="mt-6">
+            <SheetHeading>Assigned proof requests</SheetHeading>
+            <PortfolioList label="Assigned proof requests" columns={proofColumns}
+              headings={<><span>Request</span><span>Due</span><span>Status</span></>}>
+              {proofRequests.map((request) => (
+                <li key={request.id}>
+                  <Link href={`/proofs/${request.id}`} prefetch={false} className={`group ${portfolioRow} ${proofColumns}`}>
+                    <span className={portfolioName}>{request.title}</span>
+                    <span className="text-[13px]">
+                      {request.dueAt
+                        ? <><span className="text-ink-soft lg:sr-only">Due </span><span className="figure">{formatDubaiDate(request.dueAt)}</span></>
+                        : "No due date"}
+                    </span>
+                    <ProofStatus status={request.status} />
+                  </Link>
+                </li>
+              ))}
+            </PortfolioList>
+          </section>
+        )}
+      </div>
+    </RecordScope>
   );
 }

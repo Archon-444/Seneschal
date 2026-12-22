@@ -20,6 +20,7 @@ import {
   MAX_UPLOAD_TOTAL_LABEL,
 } from "@/lib/uploadLimits";
 import { APPROVAL_COMMENT_MAX } from "@/lib/approvalLimits";
+import { validCounterRent } from "@/lib/tenantCounterRent";
 import { COPY, parseLinkLang } from "@/lib/linkCopy";
 
 // Success states echo back WHAT was submitted so the external party gets a
@@ -102,7 +103,10 @@ export async function respondToOfferAction(
   if (action === "ASK" && !note) {
     return { status: "error", action, message: COPY.questionRequired.en };
   }
-  if (action === "COUNTER" && (!paymentSchedule || !Number.isFinite(Number(rent)) || Number(rent) <= 0)) {
+  if (action === "COUNTER" && !validCounterRent(rent)) {
+    return { status: "error", action, message: COPY.counterRentInvalid.en };
+  }
+  if (action === "COUNTER" && !paymentSchedule) {
     return { status: "error", action, message: COPY.scheduleRequired.en };
   }
   try {

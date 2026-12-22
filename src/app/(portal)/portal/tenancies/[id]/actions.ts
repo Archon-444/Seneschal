@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { validCounterRent } from "@/lib/tenantCounterRent";
 import { MAX_UPLOAD_TOTAL_BYTES, MAX_UPLOAD_TOTAL_LABEL } from "@/lib/uploadLimits";
 import { requireCtx } from "@/server/auth/request";
 import { AuthzError } from "@/server/authz";
@@ -47,8 +48,8 @@ export async function respondToOfferAction(_: PortalResult, formData: FormData):
   const paymentSchedule = s(formData, "paymentSchedule");
   const note = s(formData, "note");
   if (action !== "ACCEPT" && action !== "COUNTER" && action !== "ASK") return { error: "Choose a response." };
-  if (action === "COUNTER" && (!/^\d{1,10}(\.\d{1,2})?$/.test(rent) || Number(rent) <= 0 || !paymentSchedule)) {
-    return { error: "Enter a positive annual rent to two decimal places and a payment schedule." };
+  if (action === "COUNTER" && (!validCounterRent(rent) || !paymentSchedule)) {
+    return { error: "Enter a positive annual rent with up to two decimal places and a payment schedule." };
   }
   if (action === "ASK" && !note) return { error: "Write your question before sending." };
   try {

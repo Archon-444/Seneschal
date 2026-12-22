@@ -1,5 +1,7 @@
-import type { DeadlineKind, Instrument, PaymentStatus } from "@prisma/client";
+import type { DeadlineKind, Document, Instrument, PaymentStatus } from "@prisma/client";
 import { Chip, Sheet, SheetHeading, SheetNote, type ChipTone } from "@/components/record/kit";
+import { documentDownloadHref } from "@/lib/documentDownload";
+import { documentLabel, documentSize } from "@/lib/documentLabels";
 import { formatAed } from "@/lib/money";
 import { daysBetween, formatDubaiDate, isoDate } from "@/server/calculators/dates";
 import type { listDeadlines } from "@/server/services/deadlines";
@@ -16,6 +18,31 @@ export function DateStamp({ date }: { date: Date }) {
 
 export const portalColumns = "grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]";
 export const portalLink = "inline-flex min-h-11 items-center gap-2 text-sm font-medium text-ink underline decoration-sheet-line underline-offset-4 hover:decoration-ink";
+
+export function FileList({ files, label }: {
+  files: Pick<Document, "id" | "fileName" | "kind" | "sizeBytes">[];
+  label?: string;
+}) {
+  return (
+    <ul className="divide-y divide-rule">
+      {files.map((file) => (
+        <li key={file.id}>
+          <a href={documentDownloadHref(file.id)} className="group flex min-h-11 items-center justify-between gap-2 py-2 text-sm">
+            <span className="min-w-0">
+              <span className="font-medium underline decoration-sheet-line underline-offset-4 group-hover:decoration-ink">
+                Download <bdi>{file.fileName}</bdi>
+              </span>
+              <span className="mt-1 block text-[13px] text-ink-muted">
+                {label ?? documentLabel(file.kind)} · <span className="figure">{documentSize(file.sizeBytes)}</span>
+              </span>
+            </span>
+            <span aria-hidden>↓</span>
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 const dateLabels: Record<DeadlineKind, string> = {
   NOTICE_GATE: "Notice deadline", CHEQUE_DUE: "Payment due", CONTRACT_EXPIRY: "Contract expiry",

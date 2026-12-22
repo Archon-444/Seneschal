@@ -41,10 +41,12 @@ export interface NotificationTarget {
   category: string | null;
 }
 
-export function notificationHref(item: NotificationTarget): string | null {
+export function notificationHref(item: NotificationTarget, nav?: readonly { href: string }[]): string | null {
+  const allowed = (href: string) => !nav || nav.some((link) => href === link.href || href.startsWith(link.href + "/"));
   if (item.relatedType && item.relatedId) {
     const detail = SCOPE_DETAIL[item.relatedType];
-    if (detail) return detail(item.relatedId);
+    if (detail && allowed(detail(item.relatedId))) return detail(item.relatedId);
   }
-  return item.category ? (CATEGORY_LIST[item.category] ?? null) : null;
+  const fallback = item.category && CATEGORY_LIST[item.category];
+  return fallback && allowed(fallback) ? fallback : null;
 }

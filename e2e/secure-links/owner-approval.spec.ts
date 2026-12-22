@@ -21,6 +21,8 @@ test("owner signs the current offer and the operator sees the receipt on return"
   await expect(signedOut.locator('[lang="ar"][dir="rtl"]').first()).toBeVisible();
   await expect(signedOut.getByRole("heading", { name: "موافقة المالك" })).toBeVisible();
   await expect(signedOut.getByText("التغيّر في الإيجار السنوي")).toBeVisible();
+  await expect(signedOut.getByText("4 شيكات", { exact: true })).toBeVisible();
+  await expect(signedOut.getByRole("main")).not.toContainText(/cheques?/i);
   await checkDecisionLayout(signedOut);
   await expect(signedOut.getByRole("main")).toHaveCSS("direction", "rtl");
   const ar = signedOut.getByRole("link", { name: "العربية" });
@@ -36,6 +38,10 @@ test("owner signs the current offer and the operator sees the receipt on return"
   await signedOut.keyboard.press("Tab");
   await expect(signedOut.getByRole("button", { name: "الموافقة على هذه الشروط" })).toBeFocused();
   await expectNoSeriousA11yViolations(signedOut);
+  await signedOut.getByRole("button", { name: "الموافقة على هذه الشروط" }).press("Enter");
+  await expect(signedOut.getByRole("form")).toContainText("4 شيكات");
+  await expect(signedOut.getByRole("form")).not.toContainText(/cheques?/i);
+  await signedOut.getByRole("button", { name: "رجوع" }).press("Enter");
   await both.press("Enter");
   await expect(signedOut.getByText("Annual rent when the case opened")).toBeVisible();
   await expect(signedOut.getByText("Proposed annual rent")).toBeVisible();
@@ -48,6 +54,8 @@ test("owner signs the current offer and the operator sees the receipt on return"
   await reject.press("Enter");
   await expect(signedOut.getByRole("heading", { name: /Reject these terms/ })).toBeFocused();
   await expect(signedOut.getByRole("form", { name: /Reject these terms/ })).toHaveAccessibleDescription(/closes this link/);
+  await expect(signedOut.getByRole("form")).toContainText("4 cheques");
+  await expect(signedOut.getByRole("form")).toContainText("4 شيكات");
   await checkDecisionLayout(signedOut);
   await signedOut.keyboard.press("Tab");
   await expect(signedOut.getByRole("textbox", { name: /Note/ })).toBeFocused();

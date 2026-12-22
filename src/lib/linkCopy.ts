@@ -44,6 +44,11 @@ export const monthsLabel = (n: number): Pair => ({
   ar: arabicCount(n, "شهر واحد", "شهران", "أشهر", "شهراً"),
 });
 
+export const chequesLabel = (n: number): Pair => ({
+  en: n === 1 ? "1 cheque" : `${n} cheques`,
+  ar: arabicCount(n, "شيك واحد", "شيكان", "شيكات", "شيكاً"),
+});
+
 export const COPY = {
   brand: { en: "Seneschal", ar: "Seneschal" },
   language: { en: "Language", ar: "اللغة" },
@@ -96,7 +101,11 @@ export const COPY = {
   },
   enableReply: { en: "Enable JavaScript to reply.", ar: "فعّل جافاسكربت للرد." },
   questionRequired: { en: "Enter a question before sending.", ar: "اكتب سؤالك قبل الإرسال." },
-  scheduleRequired: { en: "Enter a payment schedule and annual rent.", ar: "أدخل جدول الدفع والإيجار السنوي." },
+  counterRentInvalid: {
+    en: "Enter a positive annual rent with up to two decimal places.",
+    ar: "أدخل مبلغ إيجار سنوي أكبر من صفر وبمنزلتين عشريتين كحد أقصى.",
+  },
+  scheduleRequired: { en: "Enter a payment schedule.", ar: "أدخل جدول الدفع." },
   offerClosed: {
     en: "This offer is no longer open. Ask the managing office for the latest terms.",
     ar: "لم يعد هذا العرض متاحاً. تواصل مع مكتب الإدارة للحصول على أحدث الشروط.",
@@ -300,6 +309,7 @@ export function indexSourceName(kind: string | null): Pair {
 const ERROR_AR: Record<string, string> = {
   [COPY.offerClosed.en]: COPY.offerClosed.ar,
   [COPY.questionRequired.en]: COPY.questionRequired.ar,
+  [COPY.counterRentInvalid.en]: COPY.counterRentInvalid.ar,
   [COPY.scheduleRequired.en]: COPY.scheduleRequired.ar,
   [`Please upload at most ${MAX_FILES_PER_REQUEST} files at a time.`]: `يرجى رفع ${MAX_FILES_PER_REQUEST} ملفات كحد أقصى في كل مرة.`,
   [`Those files total more than ${MAX_UPLOAD_TOTAL_LABEL}. Please upload them in smaller batches.`]: `يتجاوز حجم هذه الملفات ${isolate(MAX_UPLOAD_TOTAL_LABEL)}. يرجى رفعها على دفعات أصغر.`,

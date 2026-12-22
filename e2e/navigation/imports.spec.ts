@@ -23,6 +23,31 @@ test("imports offers manual and CSV paths, then labels synthetic extraction", as
   await expect(file).not.toHaveAttribute("aria-invalid", "true");
   await extract.click();
   await expect(page).toHaveURL(/\/imports\/review\//);
+  await expect(page.getByRole("heading", { name: "Sample extraction" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /fixture-1-contract-marina/ })).toHaveAttribute("href", /^\/vault\//);
+  const community = page.getByLabel("Community / location");
+  await expect(community).toHaveAccessibleDescription(/97%.*Marina Heights Tower/);
+  await expect(community).toHaveAttribute("required", "");
+  const payment = page.getByRole("group", { name: "Payment 1 · cheque" });
+  await expect(payment.getByLabel("Amount (AED)")).toHaveValue("18000");
+  await expect(payment.getByLabel("Cheque number")).toHaveValue("000451");
+  await expect(page.locator('[name="pay_0_instrument"]')).toHaveValue("CHEQUE");
+  for (const width of [1280, 320, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await expectNoSeriousA11yViolations(page);
+  await page.getByRole("navigation", { name: "Review sections" }).getByRole("link", { name: /Contract/ }).click();
+  await expect(page.getByRole("heading", { name: "Contract", exact: true })).toBeFocused();
+  await community.fill("Corrected community");
+  await page.getByLabel("Annual rent (AED)").fill("0");
+  await page.getByRole("button", { name: "Confirm & create tenancy" }).click();
+  const error = page.getByRole("alert").filter({ hasText: "annual rent" });
+  await expect(error).toBeFocused();
+  await expect(community).toHaveValue("Corrected community");
+  await community.clear();
+  await page.getByRole("button", { name: "Reject extraction" }).click();
+  await expect(page).toHaveURL(/\/imports$/);
 });
 
 test("a delayed extraction keeps the file and kind after interruption and retries only on request", async ({ page }) => {

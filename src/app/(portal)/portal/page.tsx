@@ -58,7 +58,7 @@ async function TenantHome({ ctx }: { ctx: AuthzContext }) {
             return (
               <Sheet key={t.id} label={label}>
                 <SheetHeading meta={pending.has(t.id) && <Chip tone="pending">Renewal awaiting your reply</Chip>}>
-                  <a href={href} aria-label={lease} className="hover:underline">{label}</a>
+                  <a href={href} aria-label={lease} className="hover:underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center max-sm:underline max-sm:decoration-sheet-line max-sm:underline-offset-4">{label}</a>
                 </SheetHeading>
                 <PaymentFocus summary={summary} today={today} />
                 <dl className="my-4 flex flex-wrap gap-x-7 gap-y-3 text-[13px]">

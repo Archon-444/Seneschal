@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { linkPaymentTerms } from "@/app/link/[token]/paymentTerms";
 import { COPY, errorPair, localesFor, monthsLabel, parseLinkLang } from "@/lib/linkCopy";
 import { formatAed } from "@/lib/money";
 import { localizedNoticeVersion } from "@/lib/noticeLocale";
@@ -25,6 +26,23 @@ describe("link page language", () => {
     expect(monthsLabel(6).ar).toBe("6 أشهر");
     expect(monthsLabel(12).ar).toBe("12 شهراً");
     expect(monthsLabel(12).en).toBe("12 months");
+  });
+
+  it.each([
+    ["1 cheque", "شيك واحد"], ["2 cheques", "شيكان"], ["4 cheques", "4 شيكات"], ["12 cheques", "12 شيكاً"],
+  ])("shows %s once in each language", (paymentSchedule, ar) => {
+    expect(linkPaymentTerms({ paymentSchedule, paymentMethod: "Cheque" }))
+      .toEqual({ cheques: { en: paymentSchedule, ar } });
+  });
+
+  it.each([
+    { paymentSchedule: "2 transfers, balance on handover", paymentMethod: null },
+    { paymentSchedule: "4 cheques", paymentMethod: "Bank transfer" },
+    { paymentSchedule: "4 cheques + 10% on handover", paymentMethod: "Cheque" },
+    { paymentSchedule: "دفعتان", paymentMethod: "تحويل مصرفي" },
+  ])("keeps custom terms verbatim for $paymentSchedule", ({ paymentSchedule, paymentMethod }) => {
+    expect(linkPaymentTerms({ paymentSchedule, paymentMethod }))
+      .toEqual({ schedule: paymentSchedule, method: paymentMethod });
   });
 
   it("translates fixed server messages and passes others through", () => {

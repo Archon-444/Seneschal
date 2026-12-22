@@ -43,7 +43,10 @@ describe("operator nav contract", () => {
   it("creates are header actions: cap-filtered, and never in NAV", () => {
     const navHrefs = NAV.map((i) => i.href);
     for (const c of CREATE_ACTIONS) expect(navHrefs).not.toContain(c.href);
-    expect(createsForRole("WORKSPACE_ADMIN").length).toBeGreaterThan(0);
+    for (const role of ["WORKSPACE_ADMIN", "FIDUCIARY", "MANAGER"] as const) {
+      expect(createsForRole(role).map((item) => item.href)).toEqual(["/onboarding/new", "/properties/new"]);
+    }
+    expect(createsForRole("MANAGING_AGENT")).toEqual([]); // cannot load the client picker
     expect(createsForRole("AUDITOR")).toEqual([]); // a read-only role creates nothing
   });
 });

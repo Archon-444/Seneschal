@@ -5,7 +5,7 @@ import { resetAndSeedE2E } from "../fixtures/globalSetup";
 import { readManifest } from "../fixtures/manifest";
 import { checkDecisionLayout } from "./decision-layout";
 
-test("a tenant can check terms, go back without accepting and send a question by keyboard", async ({ page, baseURL }) => {
+test("a tenant can review terms, ask by keyboard and counter with fils", async ({ page, baseURL }) => {
   const origin = baseURL ?? "http://127.0.0.1:3000";
   await resetAndSeedE2E(origin);
   const db = new PrismaClient();
@@ -28,6 +28,8 @@ test("a tenant can check terms, go back without accepting and send a question by
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(path);
     await expect(page.getByText("Proposed annual rent", { exact: true })).toBeVisible();
+    await expect(page.getByText("4 cheques", { exact: true })).toBeVisible();
+    await expect(page.getByText("4 شيكات", { exact: true })).toBeVisible();
     await expect(page.getByText(/review official sources before you answer/)).toBeVisible();
     await checkDecisionLayout(page);
     const accept = page.getByRole("button", { name: /Accept offer/ });
@@ -36,6 +38,7 @@ test("a tenant can check terms, go back without accepting and send a question by
     await expect(page.getByRole("heading", { name: /Accept offer/ })).toBeFocused();
     const confirmation = page.getByRole("form", { name: /Accept offer/ });
     await expect(confirmation).toContainText("4 cheques");
+    await expect(confirmation).toContainText("4 شيكات");
     // This version has no agreed start. The projected date needs its
     // qualification at the final decision, even when the review is offscreen.
     await expect(confirmation.getByText("Expected start based on the current tenancy end date.")).toBeVisible();
@@ -52,14 +55,34 @@ test("a tenant can check terms, go back without accepting and send a question by
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: /Propose other terms/ })).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("spinbutton", { name: /Your proposed annual rent/ })).toBeFocused();
-    await page.getByLabel(/Your proposed annual rent/).fill("82000");
+    const rent = page.getByRole("spinbutton", { name: /Your proposed annual rent/ });
+    await expect(rent).toBeFocused();
+    await expect(rent).toHaveAttribute("inputmode", "decimal");
+    await rent.fill("82000.555");
     await page.getByLabel(/Payment schedule/).fill("3 cheques");
+    expect(await rent.evaluate((field) => (field as HTMLInputElement).validity.stepMismatch)).toBe(true);
+    // Bypass native validation once. The server must not round the proposal
+    // or consume a link use, even when the browser accepts the wrong precision.
+    await page.getByRole("form").evaluate((form) => {
+      const element = form as HTMLFormElement;
+      element.noValidate = true;
+      element.requestSubmit();
+      element.noValidate = false;
+    });
+    await expect(rent).toHaveAttribute("aria-invalid", "true");
+    await expect(rent).toBeFocused();
+    await expect(rent).toHaveAccessibleDescription(/up to two decimal places/);
+    expect(await uses()).toBe(0);
+    await rent.fill("82000.50");
+    await expect(rent).not.toHaveAttribute("aria-invalid", "true");
+    expect(await rent.evaluate((field) => (field as HTMLInputElement).validity.valid)).toBe(true);
     await checkDecisionLayout(page);
     await page.getByRole("button", { name: /Back/ }).press("Enter");
     expect(await uses()).toBe(0);
 
     await page.getByRole("link", { name: "العربية" }).click();
+    await expect(page.getByText("4 شيكات", { exact: true })).toBeVisible();
+    await expect(page.getByRole("main")).not.toContainText(/cheques?/i);
     const ask = page.getByRole("button", { name: "طرح سؤال" });
     await expect(ask).toBeEnabled();
     await ask.press("Enter");
@@ -125,6 +148,18 @@ test("a tenant can check terms, go back without accepting and send a question by
     expect(posts).toBe(2);
     expect(await uses()).toBe(1);
     expect(await db.offer.count({ where: { id: offer.id, status: "SENT" } })).toBe(1);
+
+    await page.reload();
+    await page.getByRole("button", { name: "اقتراح شروط أخرى" }).click();
+    const arabicRent = page.getByRole("spinbutton");
+    await expect(arabicRent).toHaveCSS("direction", "ltr");
+    await arabicRent.fill("82000.55");
+    await page.getByLabel("جدول الدفع").fill("ثلاثة شيكات");
+    await page.getByRole("button", { name: "إرسال شروطي" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "تم إرسال الشروط التي اقترحتها وتسجيلها." })).toBeFocused();
+    await expect(page.getByText("82,000.55 درهم")).toBeVisible();
+    expect(await uses()).toBe(2);
+    expect(await db.offer.count({ where: { workspaceId, tenancyId, party: "TENANT", annualRent: 82000.55 } })).toBe(1);
   } finally {
     await db.$disconnect();
     await resetAndSeedE2E(origin);
