@@ -1,7 +1,19 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["@prisma/client"],
+  serverExternalPackages: ["@prisma/client", "@hyzyla/pdfium", "tesseract.js", "sharp"],
+  // Server actions may run from any route. The OCR worker loads the language
+  // file and native WebAssembly modules at runtime, outside Next's normal JS import graph.
+  outputFileTracingIncludes: {
+    "/*": [
+      "./node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz",
+      "./node_modules/@hyzyla/pdfium/dist/pdfium.wasm",
+      // Tesseract selects the core matching the CPU at worker startup.
+      "./node_modules/.pnpm/tesseract.js-core@*/node_modules/tesseract.js-core/*.wasm",
+      "./node_modules/tesseract.js-core/*.wasm",
+      "./node_modules/tesseract.js/src/worker-script/node/index.js",
+    ],
+  },
   async headers() {
     return [
       {

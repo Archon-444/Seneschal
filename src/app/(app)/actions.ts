@@ -468,6 +468,33 @@ export async function transitionPaymentAction(formData: FormData) {
   revalidatePath("/payments");
 }
 
+export async function scanEjariAction(form: FormData): Promise<{ error: string } | { path: string }> {
+  const ctx = await requireCtx();
+  require_(ctx, "imports.manage");
+  require_(ctx, "documents.write");
+  require_(ctx, "documents.read");
+  if (s(form, "workspaceId") !== ctx.workspaceId) return { error: "Workspace changed. Reload before scanning." };
+
+  let documentId = opt(form, "documentId");
+  if (!documentId) {
+    const file = form.get("file");
+    if (!(file instanceof File) || !file.size || file.size > 4 * 1024 * 1024) {
+      return { error: "Choose an Ejari certificate up to 4 MB." };
+    }
+    const data = Buffer.from(await file.arrayBuffer());
+    if (!isAllowedExternalDocument(file.type, data)) return { error: "Choose a PDF, JPEG, PNG or WebP file." };
+    const doc = await documents.uploadDocument(ctx, {
+      scopeType: "WORKSPACE", scopeId: ctx.workspaceId, kind: "EJARI_CERTIFICATE",
+      fileName: file.name, mime: file.type, data,
+    });
+    documentId = doc.id;
+  }
+  const id = await extraction.scanEjari(ctx, documentId);
+  revalidatePath("/imports");
+  revalidatePath("/vault");
+  return { path: `/imports/review/${id}` };
+}
+
 export async function uploadDocumentWithFeedbackAction(_previous: { error?: string }, formData: FormData): Promise<{ error?: string; path?: string; documentId?: string }> {
   const ctx = await requireCtx();
   require_(ctx, "documents.write");
@@ -483,7 +510,7 @@ export async function uploadDocumentWithFeedbackAction(_previous: { error?: stri
   const data = Buffer.from(await file.arrayBuffer());
   if (extract && mode === "mock") {
     const { matchesDemoDocument } = await import("@/server/extraction/mock");
-    if (!await matchesDemoDocument(file.name, data)) return { error: "Sample mode accepts only the supplied demo PDFs. Use manual entry or CSV import for real tenancies." };
+    if (!await matchesDemoDocument(file.name, data)) return { error: "Sample mode accepts only the supplied demo PDFs. Use Scan an Ejari certificate, manual entry or CSV import for real tenancies." };
   }
   if (extract && mode !== "mock" && !isAllowedExternalDocument(mime, data)) {
     return { error: "Choose a PDF, JPEG, PNG or WebP file up to 10 MB for document extraction." };

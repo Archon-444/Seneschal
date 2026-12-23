@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireCtx } from "@/server/auth/request";
-import { AuthzError } from "@/server/authz";
+import { EjariScan } from "../../_components/EjariScan";
+import { AuthzError, hasCapability } from "@/server/authz";
 import { ArchivedDocumentError, getDocument, getDocumentAccessLog } from "@/server/services/documents";
 import { formatDubaiDateTime } from "@/server/calculators/dates";
 import { documentDownloadHref } from "@/lib/documentDownload";
@@ -31,6 +32,11 @@ export default async function DocumentDetailPage({ params, searchParams }: {
           summary={<>{documentLabel(doc.kind)} · <span className="figure">{documentSize(doc.sizeBytes)}</span> · <RecordScopeLink ctx={ctx} scopeType={doc.scopeType} scopeId={doc.scopeId} /></>}
           actions={<a className={recordButtonClass("primary")} href={documentDownloadHref(doc.id)}>Download</a>}
         />
+        {doc.kind === "EJARI_CERTIFICATE" && (doc.scopeType === "WORKSPACE" || doc.scopeType === "PROPERTY") && hasCapability(ctx, "imports.manage") && hasCapability(ctx, "documents.write") && (
+          <Sheet label="Scan certificate" className="mb-4">
+            <EjariScan workspaceId={ctx.workspaceId} documentId={doc.id} />
+          </Sheet>
+        )}
         <Sheet className="mb-4">
           <SheetHeading>File integrity</SheetHeading>
           <SheetNote>Downloads are checked against this SHA-256 fingerprint recorded at upload.</SheetNote>

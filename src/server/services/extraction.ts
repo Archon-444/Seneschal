@@ -4,7 +4,8 @@ import { type AuthzContext, AuthzError, assertSameWorkspace, require_, scope } f
 import { recordEvidence } from "../evidence";
 import { extractionModeForWorkspace } from "../config/extractionAvailability";
 import { isAllowedExternalDocument } from "../extraction/validate";
-import { readDocumentBytes } from "./documents";
+import { EJARI_MODEL, withEjariReference } from "../extraction/ejariFields";
+import { getDocument, readDocumentBytes } from "./documents";
 import { addImportRows, commitImportBatch, createImportBatch, type ImportRowData } from "./imports";
 
 // Thin OCR pipeline (T6.3, decision D13). Upload → ExtractionJob → structured
@@ -57,6 +58,23 @@ export async function createExtractionJob(ctx: AuthzContext, documentId: string)
   });
 }
 
+/** An explicit local scan is pinned to the bundled reader even if an
+ * external provider is configured or a worker picks up the job later. */
+export async function scanEjari(ctx: AuthzContext, documentId: string) {
+  require_(ctx, "imports.manage");
+  require_(ctx, "documents.write");
+  const doc = await getDocument(ctx, documentId);
+  if (doc.kind !== "EJARI_CERTIFICATE") throw new AuthzError("Choose an Ejari certificate.", 422);
+  if (doc.scopeType !== "WORKSPACE" && doc.scopeType !== "PROPERTY") {
+    throw new AuthzError("This certificate is already attached to a record.", 422);
+  }
+  const job = await prisma.extractionJob.create({
+    data: { workspaceId: ctx.workspaceId, documentId, model: EJARI_MODEL },
+  });
+  await runExtraction(job.id);
+  return job.id;
+}
+
 /** Run extraction (normally via outbox/worker; callable inline in tests). */
 export async function runExtraction(jobId: string) {
   const job = await prisma.extractionJob.findUnique({ where: { id: jobId } });
@@ -65,11 +83,16 @@ export async function runExtraction(jobId: string) {
   try {
     const stored = await readDocumentBytes(job.documentId);
     if (!stored || stored.doc.workspaceId !== job.workspaceId) throw new Error("Document unavailable");
-    const result = await (await provider(job.workspaceId, stored.doc.mime, stored.data)).extract({
-      fileName: stored.doc.fileName,
-      mime: stored.doc.mime,
-      data: stored.data,
-    });
+    const local = job.model === EJARI_MODEL;
+    if (local && (stored.doc.kind !== "EJARI_CERTIFICATE" || !isAllowedExternalDocument(stored.doc.mime, stored.data))) {
+      throw new Error("Invalid certificate");
+    }
+    const reader = local
+      ? (await import("../extraction/ejari")).ejariProvider
+      : await provider(job.workspaceId, stored.doc.mime, stored.data);
+    const result = await reader.extract({ fileName: stored.doc.fileName, mime: stored.doc.mime, data: stored.data });
+    if (stored.doc.kind === "EJARI_CERTIFICATE") result.fields = withEjariReference(result.fields);
+    if (local && !isTenancyShapedExtraction(result.fields)) throw new Error("No readable lease terms");
     const confidence: Record<string, number> = {};
     for (const [k, f] of Object.entries(result.fields)) confidence[k] = f.confidence;
 

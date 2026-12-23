@@ -1,3 +1,4 @@
+import { EJARI_MODEL } from "@/server/extraction/ejariFields";
 import { RecordActionForm } from "@/components/record/RecordActionForm";
 import Link from "next/link";
 import { extractionModeForWorkspace } from "@/server/config/extractionAvailability";
@@ -10,6 +11,7 @@ import { Callout, Chip, RecordLinkButton, RecordScope, Sheet, SheetHeading, Shee
 import { WorkspaceHeader } from "@/components/record/WorkspaceHeader";
 import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
 import { importCsvAction } from "../actions";
+import { EjariScan } from "../_components/EjariScan";
 import { UploadForm } from "../properties/[id]/UploadForm";
 import { BatchStatus, rowCount } from "./BatchStatus";
 
@@ -23,9 +25,12 @@ export default async function ImportsPage({ searchParams }: { searchParams: Prom
     <RecordScope>
       <WorkspaceHeader
         title="Import tenancies"
-        summary="Review your spreadsheet before adding tenancies to the register."
+        summary="Review the suggested fields before adding a tenancy to the register."
         actions={<RecordLinkButton href="/onboarding/new">Add tenancy</RecordLinkButton>}
       />
+      {hasCapability(ctx, "documents.write") && hasCapability(ctx, "documents.read") && (
+        <EjariScan workspaceId={ctx.workspaceId} />
+      )}
       <div className="space-y-4">
         <Sheet label="CSV import">
           <SheetHeading meta={
@@ -68,7 +73,7 @@ export default async function ImportsPage({ searchParams }: { searchParams: Prom
         </Sheet>
 
         {mode === "disabled" ? (
-          <SheetNote>Document extraction is unavailable here. Use manual entry or CSV import.</SheetNote>
+          <SheetNote>For other documents, use manual entry or CSV import.</SheetNote>
         ) : (
           <Sheet className="min-w-0">
             <SheetHeading>
@@ -77,7 +82,7 @@ export default async function ImportsPage({ searchParams }: { searchParams: Prom
             <SheetNote className="mb-3">
               {mode === "mock"
                 ? "Sample mode replays recorded results from demo fixtures. Don’t upload real contracts here."
-                : "Upload a tenancy contract or Ejari certificate and review the suggested fields before confirming."}
+                : "This option sends your document to the configured external provider. For an Ejari certificate, you can use the scan option above to keep processing on Seneschal’s server."}
             </SheetNote>
             <UploadForm
               scopeType="WORKSPACE"
@@ -98,7 +103,7 @@ export default async function ImportsPage({ searchParams }: { searchParams: Prom
                 <li key={job.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
                   <div className="min-w-0 [overflow-wrap:anywhere]">
                     <div className="figure">{formatDubaiDateTime(job.createdAt)}</div>
-                    <div className="mt-1 text-[13px] text-ink-soft">{job.model} · {job.status === "EXTRACTED" ? "Extracted" : "In review"}</div>
+                    <div className="mt-1 text-[13px] text-ink-soft">{job.model === EJARI_MODEL ? "Ejari scan" : job.model} · {job.status === "EXTRACTED" ? "Extracted" : "In review"}</div>
                   </div>
                   <RecordLinkButton href={`/imports/review/${job.id}`}>Review fields</RecordLinkButton>
                 </li>

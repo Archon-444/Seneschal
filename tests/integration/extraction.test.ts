@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
-import { makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { addMember, makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
 import * as documents from "@/server/services/documents";
 import * as extraction from "@/server/services/extraction";
 import type { ImportRowData } from "@/server/services/imports";
@@ -28,16 +28,61 @@ beforeEach(async () => {
   W = await makeWorkspace("Extraction WS");
 });
 
-async function uploadFixture(fixtureId: string) {
+async function uploadFixture(fixtureId: string, kind: "TENANCY_CONTRACT" | "EJARI_CERTIFICATE" = "TENANCY_CONTRACT") {
   const pdf = readFileSync(join(process.cwd(), "fixtures", "pdf", `${fixtureId}.pdf`));
   return documents.uploadDocument(W.ctx, {
     scopeType: "WORKSPACE",
-    kind: "TENANCY_CONTRACT",
+    kind,
     fileName: `${fixtureId}.pdf`,
     mime: "application/pdf",
     data: pdf,
   });
 }
+
+describe("Ejari scans", () => {
+  it("rejects unrelated, inaccessible, attached and archived documents before scheduling a scan", async () => {
+    const other = await makeWorkspace("Other");
+    const auditor = await addMember(W.workspaceId, "AUDITOR");
+    const contract = await uploadFixture("fixture-1-contract-marina");
+    const ejari = await uploadFixture("fixture-3-ejari-certificate", "EJARI_CERTIFICATE");
+    await expect(extraction.scanEjari(W.ctx, contract.id)).rejects.toThrow(/certificate/i);
+    await expect(extraction.scanEjari(other.ctx, ejari.id)).rejects.toThrow();
+    await expect(extraction.scanEjari(auditor.ctx, ejari.id)).rejects.toThrow();
+    await documents.archiveDocument(W.ctx, ejari.id);
+    await expect(extraction.scanEjari(W.ctx, ejari.id)).rejects.toThrow();
+    const attached = await uploadFixture("fixture-3-ejari-certificate", "EJARI_CERTIFICATE");
+    await prisma.document.update({ where: { id: attached.id }, data: { scopeType: "TENANCY", scopeId: crypto.randomUUID() } });
+    await expect(extraction.scanEjari(W.ctx, attached.id)).rejects.toThrow(/attached/i);
+    expect(await prisma.extractionJob.count()).toBe(0);
+  });
+
+  it("can read actual document bytes with general extraction disabled", async () => {
+    vi.stubEnv("EXTRACTION_PROVIDER", "");
+    try {
+      const doc = await uploadFixture("fixture-3-ejari-certificate", "EJARI_CERTIFICATE");
+      await expect(extraction.createExtractionJob(W.ctx, doc.id)).rejects.toThrow(/available/i);
+      const id = await extraction.scanEjari(W.ctx, doc.id);
+      const job = await extraction.getExtractionJob(W.ctx, id);
+      expect(job.status).toBe("EXTRACTED");
+      expect(job.model).toBe("ejari-ocr-v1");
+      const fields = job.rawOutput as unknown as extraction.ExtractionFields;
+      expect(fields.ejariNo.value).toBe("2025/118402");
+      expect(fields.annualRent.value).toBe(72000);
+      expect(await prisma.tenancy.count()).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 45_000);
+
+  it("maps the recorded certificate reference into Ejari no with its original evidence", async () => {
+    const doc = await uploadFixture("fixture-3-ejari-certificate", "EJARI_CERTIFICATE");
+    const job = await extraction.createExtractionJob(W.ctx, doc.id);
+    const done = await extraction.runExtraction(job.id);
+    const fields = done!.rawOutput as unknown as extraction.ExtractionFields;
+    expect(fields.ejariNo.value).toBe("2025/118402");
+    expect(fields.ejariNo).toEqual(fields.certificateNo);
+  });
+});
 
 function accuracy(fields: extraction.ExtractionFields, expected: Record<string, unknown>) {
   const keys = Object.keys(expected);

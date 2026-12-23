@@ -1,3 +1,4 @@
+import { EJARI_MODEL } from "@/server/extraction/ejariFields";
 import { CREATE_NEW_CONTACT } from "@/server/services/imports";
 import { notFound } from "next/navigation";
 import { requireCtx } from "@/server/auth/request";
@@ -105,6 +106,23 @@ export default async function ExtractionReviewPage({
     notFound();
   }
   const back = <RecordLinkButton href="/imports" variant="quiet" className="mb-2">← Import tenancies</RecordLinkButton>;
+  const localScan = job.model === EJARI_MODEL;
+  if (localScan && job.status === "FAILED") {
+    return (
+      <RecordScope>
+        {back}
+        <WorkspaceHeader title="We couldn’t read this certificate" summary="No tenancy was created. The original file remains in the vault." />
+        <Sheet className="max-w-3xl">
+          <SheetHeading>Check the scan</SheetHeading>
+          <SheetNote>Use an upright, clear copy of one Ejari certificate with English labels, up to two pages. Include the registration number, dates and rent. Remove any PDF password first.</SheetNote>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <RecordLinkButton href="/onboarding/new">Enter tenancy manually</RecordLinkButton>
+            <RecordLinkButton variant="secondary" href={`/vault/${job.documentId}`}>Check original file</RecordLinkButton>
+          </div>
+        </Sheet>
+      </RecordScope>
+    );
+  }
   if (job.status !== "EXTRACTED" && job.status !== "REVIEWING") {
     return (
       <RecordScope>
@@ -122,7 +140,7 @@ export default async function ExtractionReviewPage({
         className="inline-flex min-h-11 max-w-full items-center font-medium text-ink underline underline-offset-4 sm:min-h-7">
         {doc.fileName}<span className="sr-only"> (opens in a new tab)</span>
       </a>
-      {job.model && ` · ${job.model}`}
+      {localScan ? " · Ejari scan" : job.model && ` · ${job.model}`}
     </span>
   );
   const sample = job.model?.startsWith("mock-");
@@ -186,7 +204,9 @@ export default async function ExtractionReviewPage({
       )}
       <div className="mb-4 rounded-md border border-sheet-line bg-white px-5 pt-4 sm:px-6">
         <SheetHeading>Check against the source</SheetHeading>
-        <SheetNote>Compare each suggestion with the document. The percentage shows extraction confidence.</SheetNote>
+        <SheetNote>{localScan
+          ? "Check names, dates, rent and the Ejari number against the original. Percentages describe text recognition only. Fill in any missing fields."
+          : "Compare each suggestion with the document. The percentage shows extraction confidence."}</SheetNote>
         <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
           <Chip tone="onfile">95% or higher · Verify</Chip>
           <Chip tone="pending">85–94% · Check closely</Chip>

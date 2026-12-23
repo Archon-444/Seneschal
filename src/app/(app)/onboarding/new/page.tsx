@@ -9,6 +9,7 @@ import { listContacts } from "@/server/services/contacts";
 import { listClients } from "@/server/services/clients";
 import { onboardingRequiresClient } from "@/server/services/onboarding";
 import { listProperties } from "@/server/services/properties";
+import { EjariScan } from "../../_components/EjariScan";
 import { OnboardingForm } from "./OnboardingForm";
 
 export default async function OnboardingPage() {
@@ -40,6 +41,9 @@ export default async function OnboardingPage() {
             </RecordLinkButton>
           )}
         />
+        {showImports && hasCapability(ctx, "documents.write") && hasCapability(ctx, "documents.read") && (
+          <EjariScan workspaceId={ctx.workspaceId} />
+        )}
         <OnboardingForm
           key={ctx.workspaceId}
           workspaceId={ctx.workspaceId}

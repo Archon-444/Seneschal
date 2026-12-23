@@ -174,12 +174,32 @@ Vault, Contacts, Reports, Import & extract; Manage — Members & access
 user menu (`/settings`, `/notifications`). Marketplace routes (`/enquiries`,
 `/viewings`, portal passport/listings) are quarantined — see `QUARANTINE.md`.
 
+## Scan an Ejari certificate
+
+From **New tenancy** or **Import tenancies**, open **Scan an Ejari certificate**.
+Choose a clear, upright PDF (one or two pages), JPEG, PNG or WebP up to 4 MB.
+A new upload is saved in the workspace vault, even if recognition fails. You
+can also scan an existing workspace or property Ejari from its vault page.
+The reviewer needs import management and document read/write permissions.
+
+The application server renders PDF pages using PDFium and reads English
+labels and values with bundled Tesseract data. This workflow works without
+external extraction credentials and never sends the scan to an AI provider.
+Arabic-only documents need manual entry. Compare suggestions with the source,
+fill in blanks and correct any errors. Only **Confirm & create tenancy**
+creates a tenancy. This flow cannot replace an existing tenancy.
+
+For an image-only test, run the Playwright spec in
+`e2e/navigation/ejari-scan.spec.ts`. It generates fictional scans from
+pixels and checks the review and confirmation flow. The separate sample
+document option below replays recorded demo data.
+
 ## Stage 1A acceptance walkthrough (T11.2)
 
 Scripted pass proving the P1 exit criteria, on a seeded database with `pnpm dev`
 and `pnpm worker` running:
 
-1. **Onboard via OCR** — Imports → "Try extraction with a sample document", upload
+1. **Onboard via sample extraction** — Imports → "Try extraction with a sample document", upload
    `fixtures/pdf/fixture-1-contract-marina.pdf` (`EXTRACTION_PROVIDER=mock EXTRACTION_DEMO_FIXTURES=true`
    replays the recorded output; extract is on by default). The review screen
    shows landlord, tenant, asset and term — each with confidence and the source
