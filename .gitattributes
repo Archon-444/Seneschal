@@ -1,0 +1,2 @@
+# Preserve PDF byte offsets and the exact files accepted by the demo uploader.
+*.pdf binary

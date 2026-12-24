@@ -3,8 +3,11 @@ import { join } from "node:path";
 import PDFDocument from "pdfkit";
 
 // Render fixtures/seneschal-fixtures-documents.md into one PDF per fixture
-// (T6.4). Plain-text rendering is sufficient for the extraction harness;
-// the mock provider matches on the fixture id embedded in the file name.
+// The demo upload checks both the filename and exact bytes. PDFKit uses
+// the creation time and the local time zone in its file ID. Preserve the
+// original fixture publication time and distinguish the documents by title.
+process.env.TZ = "UTC";
+const creationDate = new Date("2026-09-04T18:00:19Z");
 
 const FIXTURE_IDS = [
   "fixture-1-contract-marina",
@@ -30,7 +33,11 @@ Promise.all(
     (section, i) =>
       new Promise<void>((resolve, reject) => {
         const file = join(outDir, `${FIXTURE_IDS[i]}.pdf`);
-        const doc = new PDFDocument({ size: "A4", margin: 50 });
+        const doc = new PDFDocument({
+          size: "A4",
+          margin: 50,
+          info: { Title: FIXTURE_IDS[i], CreationDate: creationDate },
+        });
         const stream = createWriteStream(file);
         doc.pipe(stream);
         doc.font("Helvetica").fontSize(10).text(section.trim(), { lineGap: 2 });
