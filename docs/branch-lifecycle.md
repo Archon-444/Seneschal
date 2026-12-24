@@ -51,5 +51,7 @@ commits, open reviews and dependencies before considering branch removal.
   exact request from `@prisma/config`. On a Prisma upgrade, check
   `pnpm why deepmerge-ts` and remove the override when the upstream dependency
   is safe. Rerun the audit, schema validation, migrations and test suite.
+- Run `pnpm audit` to review the development tools as well. Commit the lockfile
+  with dependency changes and verify a frozen install before release.
 - Keep `.env` files, access links, test sessions, traces, storage directories
   and credentials out of commits. The tracked `.env.example` is a template.
