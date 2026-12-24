@@ -9,9 +9,15 @@ import type { listProperties } from "@/server/services/properties";
 type Properties = Awaited<ReturnType<typeof listProperties>>;
 type Payments = Awaited<ReturnType<typeof listPayments>>;
 
-export function PortfolioSearch({ path, q }: { path: "/clients" | "/properties"; q: string }) {
-  const clients = path === "/clients";
-  const label = clients ? "Search clients" : "Search properties";
+const searches = {
+  "/clients": { label: "Search clients", placeholder: "Search clients…" },
+  "/contacts": { label: "Search contacts", placeholder: "Search contacts…" },
+  "/properties": { label: "Search properties", placeholder: "Community, building, unit or Ejari…" },
+};
+
+export function PortfolioSearch({ path, q }: { path: keyof typeof searches; q: string }) {
+  const { label, placeholder } = searches[path];
+  const basis = path === "/contacts" ? "flex-[1_1_15rem]" : "flex-[1_1_11rem]";
   return (
     <form key={q} role="search" aria-label={label} action={path} method="get" className="mb-4 flex flex-wrap items-center gap-2">
       <input
@@ -19,8 +25,8 @@ export function PortfolioSearch({ path, q }: { path: "/clients" | "/properties";
         aria-label={label}
         name="q"
         defaultValue={q}
-        placeholder={clients ? "Search clients…" : "Community, building, unit or Ejari…"}
-        className={`${recordInputClass} max-w-md flex-[1_1_11rem] max-sm:!h-11`}
+        placeholder={placeholder}
+        className={`${recordInputClass} max-w-md ${basis} max-sm:!h-11`}
       />
       <RecordButton type="submit" variant="secondary">Search</RecordButton>
       {q && <a href={path} className={recordButtonClass("quiet", "min-h-11 sm:min-h-9")}>Clear search</a>}

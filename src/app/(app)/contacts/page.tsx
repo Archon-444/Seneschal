@@ -1,14 +1,13 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireCtx } from "@/server/auth/request";
 import { hasCapability } from "@/server/authz";
 import { listContacts } from "@/server/services/contacts";
 import {
-  RecordButton, RecordField, RecordScope, Sheet, SheetHeading, SheetNote, recordButtonClass, recordInputClass,
+  RecordField, RecordScope, Sheet, SheetHeading, SheetNote, recordButtonClass, recordInputClass,
 } from "@/components/record/kit";
 import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
 import { WorkspaceHeader } from "@/components/record/WorkspaceHeader";
-import { PortfolioList, portfolioName, portfolioRow } from "../_components/PortfolioList";
+import { PortfolioList, PortfolioSearch, portfolioName, portfolioRow } from "../_components/PortfolioList";
 import { createContactAction } from "../actions";
 
 const KINDS = ["TENANT", "OWNER", "AGENT", "VENDOR", "CONTRACTOR", "CLIENT", "PARTNER", "BUILDING_MANAGEMENT", "ACCOUNTANT", "LAWYER", "OTHER"];
@@ -38,20 +37,7 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
       />
       <div className={canWrite ? "grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_21rem]" : ""}>
         <div className="min-w-0">
-          {(q || contacts.length > 0) && (
-            <form key={q} role="search" aria-label="Search contacts" action="/contacts" method="get" className="mb-4 flex flex-wrap items-center gap-2">
-              <input
-                type="search"
-                name="q"
-                aria-label="Search contacts"
-                defaultValue={q}
-                placeholder="Search contacts…"
-                className={`${recordInputClass} max-w-md flex-[1_1_15rem] max-sm:!h-11`}
-              />
-              <RecordButton type="submit" variant="secondary">Search</RecordButton>
-              {q && <Link href="/contacts" className={recordButtonClass("quiet", "min-h-11 sm:min-h-9")}>Clear search</Link>}
-            </form>
-          )}
+          {(q || contacts.length > 0) && <PortfolioSearch path="/contacts" q={q} />}
           {contacts.length ? (
             <PortfolioList
               label="Contacts"

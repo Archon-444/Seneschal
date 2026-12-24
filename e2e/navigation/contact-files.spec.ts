@@ -44,6 +44,7 @@ test.describe("Contact files and standalone forms", () => {
     await search.press("Enter");
     await expect(page.getByRole("heading", { name: "No matching contacts" })).toBeVisible();
     await page.getByRole("link", { name: "Clear search" }).click();
+    await expect(page).toHaveURL("/contacts");
     await expect(search).toHaveValue("");
     await page.getByRole("link", { name: /Yusuf Haddad/ }).click();
     await expect(page.getByRole("heading", { name: "Landlord verification" })).toBeVisible();
