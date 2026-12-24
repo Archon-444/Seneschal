@@ -5,21 +5,26 @@ test.use({ storageState: authState.workspaceAdmin });
 
 test("import controls fit narrow screens with long filenames and retain review", async ({ page }) => {
   await page.goto("/imports");
-  const files = ["Upload for review", "Upload CSV"].map((name) =>
-    page.locator("form").filter({ has: page.getByRole("button", { name }) }).locator('input[type="file"]'),
-  );
-  await expect(page.locator('input[type="file"]')).toHaveCount(files.length);
+  await page.getByText("Scan an Ejari certificate", { exact: true }).click();
+  const uploads = [
+    { name: "Upload for review", ext: "pdf", mimeType: "application/pdf" },
+    { name: "Upload CSV", ext: "csv", mimeType: "text/csv" },
+    { name: "Scan Ejari", ext: "pdf", mimeType: "application/pdf" },
+  ];
+  await expect(page.locator('input[type="file"]')).toHaveCount(uploads.length);
   for (const width of [320, 390, 430]) {
     await page.setViewportSize({ width, height: 844 });
-    for (const [i, ext] of ["pdf", "csv"].entries()) {
-      await files[i].setInputFiles({
+    for (const { name, ext, mimeType } of uploads) {
+      const button = page.getByRole("button", { name, exact: true });
+      const file = page.locator("form").filter({ has: button }).locator('input[type="file"]');
+      await expect(file).toBeVisible();
+      await file.setInputFiles({
         name: "renewal-contract-".repeat(10) + "." + ext,
-        mimeType: i ? "text/csv" : "application/pdf", buffer: Buffer.from("fixture"),
+        mimeType, buffer: Buffer.from("fixture"),
       });
-      expect(await files[i].evaluate((element) => element.getBoundingClientRect().right)).toBeLessThanOrEqual(width);
+      expect(await file.evaluate((element) => element.getBoundingClientRect().right)).toBeLessThanOrEqual(width);
+      await expect(button).toBeVisible();
     }
-    await expect(page.getByRole("button", { name: "Upload for review" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Upload CSV" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
 });
