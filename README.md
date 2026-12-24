@@ -153,9 +153,9 @@ Browser traces and `e2e/.auth` can contain access credentials.
 
 [CI](.github/workflows/ci.yml) also runs `node scripts/audit-production-deps.mjs`,
 renders the fixtures, builds with `pnpm build` and runs Playwright against
-`pnpm start` with Linux Chromium. Review the audit output even on a passing
-run. The script allows one narrowly scoped Prisma tooling advisory until
-1 February 2027. See [Git and release checks](docs/branch-lifecycle.md).
+`pnpm start` with Linux Chromium. The production dependency audit blocks
+high and critical findings and fails if the report is unavailable.
+See [Git and release checks](docs/branch-lifecycle.md).
 
 ## Architecture notes
 

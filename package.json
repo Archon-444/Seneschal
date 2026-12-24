@@ -78,6 +78,7 @@
       "next>postcss": "8.5.23",
       "next>sharp": "0.35.5",
       "@vercel/blob>undici": "6.29.1",
+      "@prisma/config>deepmerge-ts@7.1.5": "8.0.3",
       "@prisma/config>effect": "3.22.1",
       "nanoid@>=3.0.0 <3.3.18": "3.3.18",
       "semver@>=7.0.0 <7.8.6": "7.8.6",

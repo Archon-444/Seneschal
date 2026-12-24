@@ -45,9 +45,11 @@ commits, open reviews and dependencies before considering branch removal.
 - Run `pnpm fixtures:render` and check `git diff --exit-code -- fixtures/pdf`.
   Commit intentional fixture changes with their source. Each file has fixed
   publication metadata so unchanged sources produce repeatable demo inputs.
-- Check `node scripts/audit-production-deps.mjs`. Review the exception for
-  `GHSA-ggr8-5vv4-36mx` on `deepmerge-ts` 7.1.5 in the Prisma tooling path
-  before **1 February 2027 UTC**. Verify an upstream fix with the full test
-  suite and remove the exception once unnecessary.
+- Run `node scripts/audit-production-deps.mjs`. All high and critical
+  production findings block release. Prisma 6.19.3 requests `deepmerge-ts`
+  7.1.5, affected by `GHSA-ggr8-5vv4-36mx`. The package override targets that
+  exact request from `@prisma/config`. On a Prisma upgrade, check
+  `pnpm why deepmerge-ts` and remove the override when the upstream dependency
+  is safe. Rerun the audit, schema validation, migrations and test suite.
 - Keep `.env` files, access links, test sessions, traces, storage directories
   and credentials out of commits. The tracked `.env.example` is a template.
