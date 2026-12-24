@@ -1,39 +1,31 @@
-# Stage 2 renewal loop — implementation map
+# Stage 2 renewal loop
 
-One-page map of the broker-free renewal orchestration loop (#60). Seneschal
-records, orchestrates, and proves. It does not broker, hold funds, or adjudicate.
+Seneschal records the renewal terms, tracks decisions and preserves the evidence.
+The operator remains responsible for checking authority and the sources used.
 
-Target loop: **verified landlord → renewal assessment → Decree-43 / index capture
-→ notice / offer → tenant acknowledgement → renewed tenancy + evidence pack.**
+## Operator workflow
 
-## As-built path
+**Renewals → Next actions** uses the current case state to recommend a step.
+This example follows a fresh case with a proposed rent change.
 
-| Step | Who | Surface | Service | Evidence |
-| --- | --- | --- | --- | --- |
-| 1. Open assessment | member with `renewals.write` | `/renewals/[tenancyId]` → Open renewal case | `openRenewalCase` | `RENEWAL_ASSESSMENT_CREATED` |
-| 2. Capture index | `renewals.write` | Decree-43 card | `captureRentIndex` | `INDEX_CAPTURED` |
-| 3. Serve notice | generate → approve → serve | Notice card | `notice.ts` | `NOTICE_GENERATED` → `NOTICE_APPROVED` → `NOTICE_SERVED` |
-| 4. Propose terms | `renewals.write` | Terms tab | `proposeOffer` | `OFFER_PROPOSED` |
-| 5. Send to tenant | `renewals.write` | Send to tenant | `sendOfferToTenant` | mints `TENANT_OFFER` link |
-| 6. Tenant responds | link-party, no account | `/link/<token>` | `respondToOfferViaLink` | `TENANT_ACKNOWLEDGED` → `OFFER_ACCEPTED` (or `OFFER_COUNTERED`) |
-| 7. Absentee owner sign-off (when used) | `APPROVAL` link | `/link/<token>` `ApprovalForm` | `decideApprovalViaLink` | approval evidence on the offer |
-| 8. Mint successor | `renewals.decide` | **Create successor tenancy** | `mintRenewedTenancy` | exactly one `RENEWAL_COMPLETED` |
+| Step | Required access | Action and evidence |
+| --- | --- | --- |
+| 1. Capture source | `renewals.write` | Use **Save index figure**. Official captures require a source reference. `captureRentIndex` records `INDEX_CAPTURED`. |
+| 2. Open assessment | `renewals.write` | **Open renewal case** calls `openRenewalCase` and records `RENEWAL_ASSESSMENT_CREATED`. |
+| 3. Record service | `renewals.decide` | **Record notice service** accepts a reference, service document or signed attestation. Without proof, `NOTICE_SERVICE_RECORDED` leaves service pending. Only confirmed service emits `NOTICE_SERVED`. |
+| 4. Prepare terms | `renewals.write` | **Terms → Add terms version** calls `proposeOffer`. `OFFER_PROPOSED` preserves the version and its index snapshot. |
+| 5. Check approval | `renewals.decide` to request | **Request owner sign-off** creates a one-use `APPROVAL` link. Under the required policy, approval must cover the current proposal before sending. |
+| 6. Issue proposal | `renewals.write` and `proofs.write` | **Send to tenant** issues a `TENANT_OFFER` link and queues email. Check delivery status separately. |
+| 7. Review reply | Issued link or eligible tenant portal account | Acceptance records `OFFER_ACCEPTED`. A counter creates a new version. A question records `TENANT_ACKNOWLEDGED` and keeps the offer open. Recheck approval before accepting a counter. |
+| 8. Complete | `renewals.decide` and, for new cheques, `payments.write` | **Create successor tenancy** calls `mintRenewedTenancy`. Check the successor link and one `RENEWAL_COMPLETED` event. |
 
-Automated proof: `tests/integration/renewalWalkthrough.test.ts`,
-`renewalStage2.test.ts`, `renewalConcurrency.test.ts`, and
-`e2e/renewals/walkthrough.spec.ts`. Demo seed: one landlord, one Marina
-property, one tenancy, one tenant contact, one renewal case, plus live
-`TENANT_OFFER` / `APPROVAL` / `PROOF_UPLOAD` links printed by `pnpm db:seed`.
+See the [operator walkthrough](../README.md#stage-2-renewal-acceptance-walkthrough),
+[browser journey](../e2e/renewals/walkthrough.spec.ts) and
+[owner approval tests](../tests/integration/ownerApproval.test.ts).
+The sample Marina case may already have a proposal. The seed only prints
+fresh links when available.
 
-The README “Stage 2 renewal acceptance walkthrough” is the operator script for
-the same loop.
-
-## Landlord-authority model (as built — not a new product decision)
-
-#60 asked what counts as authority to initiate or propose a renewal. The engine
-shipped against the member-vs-link-party boundary in
-`docs/architect-vs-workspace-admin.md`. This is the as-built answer, not a
-change to it.
+## Landlord authority
 
 | Question | As built |
 | --- | --- |
@@ -55,7 +47,7 @@ from the relevant capability. Only renewal decision-makers and scoped managing
 agents see follow-up assignments. Assignment changes use the existing
 assignment list at `/members/assignments` and require `clients.assign`.
 
-In optional workspaces, an authorised operator can proceed even after a rejection. Decision-makers can
+When sign-off is optional, an authorised operator can proceed even after a rejection. Decision-makers can
 see the latest request for the current version in Terms. The intended recipient
 must be the active OWNER contact on the tenancy, falling back to the property
 owner if the tenancy has no landlord. A one-use bearer link records a response.
@@ -137,16 +129,15 @@ dates omitted from the approved offer.
 
 - Capturing the DLD Smart Rental Index figure (an operator types the source
   reference; Seneschal does not scrape DLD).
-- Physical service of notice (the app records method, delivery reference, and
-  proof document).
-- WhatsApp delivery (built, off by default — ops/approvals, not code).
+- Physical service of notice. The app records the method and evidence supplied.
+- WhatsApp delivery. Check [channel readiness](whatsapp-readiness.md) before enabling it.
 - Landlord verification and private delivery of owner sign-off links.
 
 ## Follow-ups (not blocking a one-landlord demo)
 
 1. Decide whether mixed portfolios need owner-specific mandates or stronger identity verification.
 2. Maintenance UI, WhatsApp inbound proof, and the payments/DDS rail remain
-   out of this loop (schema-only, ops, and Phase 2 non-goal respectively).
+   outside this loop. WhatsApp proof intake has no implementation.
 
 ## Files
 

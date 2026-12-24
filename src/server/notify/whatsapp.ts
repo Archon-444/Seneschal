@@ -31,9 +31,8 @@ function metaAdapter(): ProviderAdapter {
   return {
     async send({ to, body, idempotencyKey }) {
       const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-      // H1: Meta's Cloud API dedupes on `biz_opaque_callback_data` per phone
-      // number within a 24h window. Same key as our outbox idempotencyKey so a
-      // crashed-after-accept retry isn't a second send.
+      // Correlate callbacks with the outbox job. This field alone does not
+      // establish provider-side deduplication after an uncertain send.
       const payload: Record<string, unknown> = {
         messaging_product: "whatsapp",
         to,

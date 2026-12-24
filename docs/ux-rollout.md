@@ -1,6 +1,6 @@
 # Seneschal UX rollout
 
-The Arch release candidate is on `codex/arch-workflows`. The design and engineering work is ready for local review. The [Step 8 study](ux-validation.md) still needs participants. No participant results have been recorded.
+The Arch workflows are ready for local review. Record the exact revision under test. The [Step 8 study](ux-validation.md) still needs participants. No participant results have been recorded.
 
 ## Candidate handoff
 
@@ -15,7 +15,7 @@ The contact file limits shared vendors’ proof requests to the viewer’s autho
 
 **Local verification** covers a production build, type checks, lint, the scope audit and its self-test, Vitest and Playwright. Local Chromium checks use synthetic records. The visual review includes mobile and desktop layouts, operator and portal screens and both directions of the secure decision pages.
 
-**Open release checks** include the participant study, native English and Arabic comprehension, and physical iOS and Android checks with VoiceOver and TalkBack. Record any misunderstanding of consent, dates, rent or payment status and retest the affected task before release. The local candidate has no production deployment authorization. Compare it with the current main branch and rerun checks on the integrated revision before publishing.
+**Open release checks** include the participant study, native English and Arabic comprehension, and physical iOS and Android checks with VoiceOver and TalkBack. Record any misunderstanding of consent, dates, rent or payment status and retest the affected task before release. Compare the candidate with the current main branch and rerun checks on the integrated revision before publishing.
 
 ## 1. Establish the Arch visual language
 
@@ -42,6 +42,10 @@ Open **Renewals → Review failed proposal email → Terms**. Verify the address
 Download the CSV header in **Import tenancies**. Add one tenancy per line. Use ISO dates and plain numeric amounts. Put names containing commas in double quotes. Review the skipped lines and the count on **Import**. A change in the accepted rows pauses the import for another review.
 
 Open a committed batch and choose **Review rollback** to see the affected counts. Earlier records and shared contacts stay on file. A later tenancy, a reassigned document or a subsequent payment schedule can block rollback. **Cancel** leaves the batch intact. **Confirm rollback** checks the records again and preserves the evidence and audit history.
+
+### Ejari scan
+
+Open **Scan an Ejari certificate** from onboarding or imports. Upload a fictional image-only PDF, then compare the number, dates, rent, unit and parties with the source. Correct a suggestion before confirming. Check that only confirmation creates the tenancy and that the corrected value persists. Try an unreadable scan and verify that the original stays in the vault. The local scanner reads English fields. See [scan limits and permissions](../README.md#scan-an-ejari-certificate) and the [browser test](../e2e/navigation/ejari-scan.spec.ts).
 
 ### Guided setup
 

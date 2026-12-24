@@ -15,3 +15,39 @@
   at the exact tip before any later removal if the history must be preserved.
 - To restore a removed branch from an approved ancestor, use **Restore branch**
   on the merged PR if available, or recreate it from the documented commit SHA.
+
+## Before a cleanup
+
+Inspect every worktree separately. A clean branch can coexist with another
+checkout containing uncommitted work. Preserve local files, ignored secrets
+and database state when comparing revisions.
+
+```bash
+git worktree list
+git status --short --branch
+git branch -vv
+git ls-remote --heads origin
+git fsck --full --no-dangling
+git diff --check
+git diff --cached --check
+```
+
+After confirming the local `origin/main` reference matches the remote,
+review `git diff --stat origin/main...HEAD` and `git diff --check origin/main...HEAD`.
+A squash merge gets a new commit ID. Compare the original tip with the
+actual squash commit using `git diff --exit-code <tip> <squash-commit>`.
+An identical tree confirms the files match at that point. Check for later
+commits, open reviews and dependencies before considering branch removal.
+
+## Release checks
+
+- Follow the [test instructions](../README.md#tests) from a clean checkout.
+- Run `pnpm fixtures:render` and check `git diff --exit-code -- fixtures/pdf`.
+  Commit intentional fixture changes with their source. Each file has fixed
+  publication metadata so unchanged sources produce repeatable demo inputs.
+- Check `node scripts/audit-production-deps.mjs`. Review the exception for
+  `GHSA-ggr8-5vv4-36mx` on `deepmerge-ts` 7.1.5 in the Prisma tooling path
+  before **1 February 2027 UTC**. Verify an upstream fix with the full test
+  suite and remove the exception once unnecessary.
+- Keep `.env` files, access links, test sessions, traces, storage directories
+  and credentials out of commits. The tracked `.env.example` is a template.

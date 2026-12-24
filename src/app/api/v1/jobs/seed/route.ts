@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeAdminEmail, runSeed } from "@/server/seed";
 
-// One-time bootstrap for serverless deployments: runs the idempotent
+// Optional bootstrap for serverless deployments: runs the demo
 // seed inside the deployment, so no database credential ever leaves the
-// project. Same CRON_SECRET guard as /api/v1/jobs/run. Safe to call again —
-// every create is find-or-create.
+// project. Same CRON_SECRET guard as /api/v1/jobs/run. A shared demo password,
+// when configured, is reapplied to matching accounts on every run.
 
 export const maxDuration = 120;
 
@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
   if (!enabled || !secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  // optional body: { "adminEmail": "you@yourdomain" } — added as FIDUCIARY in
+  // optional body: { "adminEmail": "you@yourdomain" } — seated as WORKSPACE_ADMIN in
   // the seed workspace so a real inbox can sign in (demo password or reset)
   let adminEmail: string | undefined;
   try {
