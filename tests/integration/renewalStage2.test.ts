@@ -1,7 +1,9 @@
 import * as audit from "@/server/audit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
-import { makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
+import { dispatchPending, PermanentOutboxError } from "@/server/outbox";
+import { deliverNotification } from "@/server/notify";
+import { addMember, makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
 import * as clients from "@/server/services/clients";
 import * as properties from "@/server/services/properties";
 import * as tenancies from "@/server/services/tenancies";
@@ -12,6 +14,9 @@ import {
   openRenewalCase,
   proposeOffer,
   sendOfferToTenant,
+  resendFailedOffer,
+  respondToOfferViaLink,
+  getOfferForLink,
   getRenewalRisk,
   listRenewalPipeline,
 } from "@/server/services/renewals";
@@ -189,6 +194,119 @@ it("queues one email on competing send requests and returns failures to the oper
   expect((await listRenewalPipeline(W.ctx, { view: "urgent" })).map((row) => row.tenancyId)).toContain(tenancyId);
   const { desk } = await loadDesk(W.ctx);
   expect(desk.team.some((item) => item.label === "Review failed proposal email")).toBe(true);
+});
+
+describe("failed tenant proposal recovery", () => {
+  async function prepareEmail() {
+    const email = "tenant@example.test";
+    const tenant = await prisma.contact.create({ data: { workspaceId: W.workspaceId, kind: "TENANT", name: "Tenant", email } });
+    await prisma.tenancy.update({ where: { id: tenancyId }, data: { tenantContactId: tenant.id, endDate: daysFromNow(150) } });
+    await captureRentIndex(W.ctx, {
+      tenancyId, marketRentAvg: 100000, indexSource: "SMART_RENTAL_INDEX_2025",
+      sourceRef: { reference: "index" }, capturedAt: new Date(),
+    });
+    const rc = await openRenewalCase(W.ctx, tenancyId);
+    await serveRenewalNotice(W.ctx, { renewalCaseId: rc.id, serviceMethod: "EMAIL", serviceRef: "reference" });
+    const offer = await proposeOffer(W.ctx, { renewalCaseId: rc.id, party: "LANDLORD", annualRent: 84000, paymentSchedule: "4 cheques" });
+    const original = await sendOfferToTenant(W.ctx, offer.id);
+    const message = await prisma.notificationMessage.findFirstOrThrow({ where: { relatedId: offer.id } });
+    return { offer, tenant, rc, original, selection: { messageId: message.id, email } };
+  }
+
+  async function failDelivery() {
+    await dispatchPending({ "notification.send": async () => { throw new PermanentOutboxError("Rejected by fixture"); } });
+  }
+
+  it("replaces a terminal failure once, revokes the previous token and keeps both attempts on one version", async () => {
+    const { offer, original, selection } = await prepareEmail();
+    const old = await prisma.secureLink.findUniqueOrThrow({ where: { id: original.linkId } });
+    await failDelivery();
+    expect((await getRenewalRisk(W.ctx, tenancyId)).deliveryReview).toMatchObject({ ready: true, ...selection });
+    const sends = await Promise.allSettled([
+      resendFailedOffer(W.ctx, offer.id, selection), resendFailedOffer(W.ctx, offer.id, selection),
+    ]);
+    expect(sends.filter((row) => row.status === "fulfilled")).toEqual([{ status: "fulfilled", value: tenancyId }]);
+    expect(await getOfferForLink(old)).toBeNull();
+    const risk = await getRenewalRisk(W.ctx, tenancyId);
+    expect(risk.deliveryReview).toBeNull();
+    expect(risk.offers).toHaveLength(1);
+    expect(risk.offers[0].emailAttempts.map((attempt) => attempt.status)).toEqual(["FAILED", "QUEUED"]);
+    expect(risk.nextAction.code).toBe("AWAIT_TENANT");
+    expect(await prisma.secureLink.count({ where: { scopeId: offer.id, revokedAt: null } })).toBe(1);
+    expect(await prisma.auditEvent.count({ where: { objectId: offer.id, verb: "renewal.resend_offer" } })).toBe(1);
+    expect(await prisma.auditEvent.count({ where: { objectId: original.linkId, verb: "securelink.revoke" } })).toBe(1);
+    await failDelivery();
+    await expect(resendFailedOffer(W.ctx, offer.id, selection)).rejects.toThrow(/changed/);
+    expect(await prisma.notificationMessage.count({ where: { relatedId: offer.id } })).toBe(2);
+  });
+
+  it("requires a terminal job and rejects stale addresses, lost access, changed sign-off and obsolete terms", async () => {
+    const { offer, selection, tenant, original, rc } = await prepareEmail();
+    const retry = () => resendFailedOffer(W.ctx, offer.id, selection);
+    await expect(retry()).rejects.toThrow(/final failure/);
+    await prisma.notificationMessage.update({ where: { id: selection.messageId }, data: { status: "FAILED" } });
+    expect((await getRenewalRisk(W.ctx, tenancyId)).deliveryReview?.ready).toBe(false);
+    await expect(retry()).rejects.toThrow(/final failure/);
+    await failDelivery();
+    const auditor = await addMember(W.workspaceId, "AUDITOR");
+    expect((await getRenewalRisk(auditor.ctx, tenancyId)).deliveryReview).toBeNull();
+    await expect(resendFailedOffer(auditor.ctx, offer.id, selection)).rejects.toThrow();
+    await expect(resendFailedOffer((await makeWorkspace("Other")).ctx, offer.id, selection)).rejects.toThrow();
+    await prisma.contact.update({ where: { id: tenant.id }, data: { email: "changed@example.test" } });
+    await expect(retry()).rejects.toThrow(/changed/);
+    await prisma.workspace.update({ where: { id: W.workspaceId }, data: { requireRenewalOwnerApproval: true } });
+    expect((await getRenewalRisk(W.ctx, tenancyId)).nextAction.approvalBlocked).toBe(true);
+    await expect(retry()).rejects.toThrow(/sign-off/);
+    await prisma.workspace.update({ where: { id: W.workspaceId }, data: { requireRenewalOwnerApproval: false } });
+    await proposeOffer(W.ctx, { renewalCaseId: rc.id, party: "LANDLORD", annualRent: 83000, paymentSchedule: "4 cheques" });
+    await expect(retry()).rejects.toThrow(/open/);
+    expect(await prisma.notificationMessage.count({ where: { relatedId: offer.id } })).toBe(1);
+    expect(await prisma.secureLink.count({ where: { id: original.linkId, revokedAt: null } })).toBe(1);
+  });
+
+  it("keeps the link intact on a failed write and never replaces a used link", async () => {
+    const { original, selection, offer } = await prepareEmail();
+    await failDelivery();
+    const originalAudit = audit.recordAudit;
+    const spy = vi.spyOn(audit, "recordAudit").mockImplementation((input, db) => {
+      if (input.verb === "renewal.resend_offer") throw new Error("Audit unavailable");
+      return originalAudit(input, db);
+    });
+    try {
+      await expect(resendFailedOffer(W.ctx, offer.id, selection)).rejects.toThrow(/Audit unavailable/);
+    } finally { spy.mockRestore(); }
+    expect(await prisma.secureLink.count({ where: { id: original.linkId, revokedAt: null } })).toBe(1);
+    await prisma.secureLink.update({ where: { id: original.linkId }, data: { useCount: 1 } });
+    await expect(resendFailedOffer(W.ctx, offer.id, selection)).rejects.toThrow(/link history/);
+    expect(await prisma.notificationMessage.count({ where: { relatedId: offer.id } })).toBe(1);
+  });
+
+  it("prevents a previous tenant from opening or answering a replacement link after reassignment", async () => {
+    const { selection, offer } = await prepareEmail();
+    await failDelivery();
+    await resendFailedOffer(W.ctx, offer.id, selection);
+    const link = await prisma.secureLink.findFirstOrThrow({ where: { scopeId: offer.id, revokedAt: null } });
+    expect((await getOfferForLink(link))?.offerId).toBe(offer.id);
+    const other = await prisma.contact.create({ data: { workspaceId: W.workspaceId, kind: "TENANT", name: "New tenant" } });
+    await tenancies.updateTenancy(W.ctx, tenancyId, { tenantContactId: other.id });
+    expect(await getOfferForLink(link)).toBeNull();
+    for (const action of ["ASK", "COUNTER", "ACCEPT"] as const) {
+      await expect(respondToOfferViaLink(link, { action, annualRent: 80000, paymentSchedule: "4 cheques" }))
+        .rejects.toMatchObject({ status: 410 });
+    }
+    expect((await prisma.offer.findUniqueOrThrow({ where: { id: offer.id } })).status).toBe("SENT");
+    expect((await prisma.secureLink.findUniqueOrThrow({ where: { id: link.id } })).useCount).toBe(0);
+  });
+
+  it("fails closed when the reviewed recipient changes before the worker runs", async () => {
+    const { selection, offer, tenant } = await prepareEmail();
+    await failDelivery();
+    await resendFailedOffer(W.ctx, offer.id, selection);
+    await prisma.contact.update({ where: { id: tenant.id }, data: { email: "changed@example.test" } });
+    const queued = await prisma.notificationMessage.findFirstOrThrow({ where: { relatedId: offer.id, status: "QUEUED" } });
+    const job = await prisma.outbox.findFirstOrThrow({ where: { idempotencyKey: `notification.send:${queued.id}` } });
+    await expect(deliverNotification(job.payload as Record<string, unknown>)).rejects.toThrow(/recipient changed/);
+  });
 });
 
 describe("mintRenewedTenancy — single event, lineage stamped, no back-filled chain", () => {

@@ -1,10 +1,31 @@
-import Link from "next/link";
-import type { FlagStatus } from "@prisma/client";
+import type { FlagStatus, RiskCode } from "@prisma/client";
 import { requireCtx } from "@/server/auth/request";
 import { hasCapability } from "@/server/authz";
-import { listRiskFlags, riskFlagReason } from "@/server/services/risk";
-import { Badge, DubaiDate, EmptyState, PageHeader, ScopeLink, Table, Td } from "@/components/ui";
+import { listRiskReviews } from "@/server/services/riskReview";
+import { riskFlagReason } from "@/server/services/risk";
+import { formatDubaiDate } from "@/server/calculators/dates";
+import { Chip, RecordScope, Sheet, SheetHeading, SheetNote } from "@/components/record/kit";
+import { WorkspaceFilters, WorkspaceHeader } from "@/components/record/WorkspaceHeader";
+import Link from "next/link";
+import { RecordSubmitButton } from "@/components/record/RecordSubmitButton";
 import { ackFlagAction } from "../actions";
+
+const flagTitles: Record<RiskCode, string> = {
+  MISSING_EJARI: "Missing Ejari",
+  MISSING_END_DATE: "Missing end date",
+  CHEQUE_TOTAL_MISMATCH: "Cheque total differs from rent",
+  NOTICE_GATE_WITHIN_30D: "Notice deadline within 30 days",
+  PROOF_OVERDUE: "Proof overdue",
+  AGENT_UNRESPONSIVE: "No reply from agent",
+  PAYMENT_LATE: "Late payment",
+  INVOICE_WITHOUT_QUOTE: "Invoice without a quote",
+  MAINTENANCE_DONE_WITHOUT_TENANT_CONFIRMATION: "Maintenance awaiting tenant confirmation",
+  DOCUMENT_EXPIRED: "Expired document",
+  APPROVAL_PENDING_TOO_LONG: "Overdue approval",
+  TENANCY_OVERLAP: "Overlapping tenancies",
+  PROPOSED_INCREASE_ABOVE_INDEX_BAND: "Proposed increase above index band",
+  RENEWAL_NOTICE_WINDOW_MISSED: "Renewal notice window missed",
+};
 
 type RiskView = "open" | "acknowledged" | "history";
 
@@ -23,69 +44,68 @@ export default async function RiskPage({
   const params = await searchParams;
   const selected = VIEWS.find((item) => item.value === params.view) ?? VIEWS[0];
   const canAcknowledge = hasCapability(ctx, "riskflags.ack");
-  const flags = await listRiskFlags(ctx, { statuses: selected.statuses });
+  const flags = await listRiskReviews(ctx, selected.statuses);
+
+  const description = {
+    open: "Acknowledging a flag records your review. It stays active until the issue is cleared.",
+    acknowledged: "These flags have been reviewed and still need resolution.",
+    history: "Cleared flags stay here with their original rule and dates.",
+  }[selected.value];
 
   return (
-    <>
-      <PageHeader title="Risk flags" subtitle="Rule-based operational views with a clear active queue and separate history." />
-      <nav aria-label="Risk views" className="mb-4 flex flex-wrap gap-2">
-        {VIEWS.map((item) => {
-          const active = item.value === selected.value;
-          return (
-            <Link
-              key={item.value}
-              href={item.value === "open" ? "/risk" : `/risk?view=${item.value}`}
-              aria-current={active ? "page" : undefined}
-              className={`rounded border px-2.5 py-1 text-[12.5px] font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-500 ${
-                active
-                  ? "border-navy-900 bg-navy-900 text-white"
-                  : "border-line bg-white text-navy-700 hover:bg-ivory-100"
-              }`}
-            >
-              {item.label}
-            </Link>
-          );
-        })}
-      </nav>
+    <RecordScope>
+      <WorkspaceHeader title="Risk flags" summary={description} />
+      <WorkspaceFilters label="Risk views" items={VIEWS.map((item) => ({
+        href: item.value === "open" ? "/risk" : `/risk?view=${item.value}`,
+        label: item.label,
+        active: selected.value === item.value,
+        count: selected.value === item.value ? flags.length : undefined,
+      }))} />
       {flags.length === 0 ? (
-        <EmptyState
-          title={`No ${selected.label.toLowerCase()} risk flags`}
-          message={
-            selected.value === "open"
-              ? "No rule-based flags currently need first review."
-              : selected.value === "acknowledged"
-                ? "No acknowledged flags are awaiting resolution."
-                : "Cleared flags will remain available here as operational history."
-          }
-        />
+        <Sheet>
+          <SheetHeading>{selected.value === "history" ? "No cleared risk flags" : `No ${selected.label.toLowerCase()} risk flags`}</SheetHeading>
+          <SheetNote>{selected.value === "open" ? "No flags need a first review." : "Select Open to check for new flags."}</SheetNote>
+        </Sheet>
       ) : (
-        <Table stack headers={["Raised", "Code", "Severity", "Scope", "Status", "Rule", ""]}>
+        <ul className="divide-y divide-rule rounded-md border border-sheet-line bg-white [overflow-wrap:anywhere]">
           {flags.map((flag) => (
-            <tr key={flag.id} className={flag.status === "CLEARED" ? "opacity-60" : ""}>
-              <Td label="Raised" className="whitespace-nowrap"><DubaiDate value={flag.raisedAt} /></Td>
-              <Td label="Code">
-                <Badge value={flag.code} />
-                <div className="mt-1 max-w-sm text-xs text-muted">{riskFlagReason(flag.code)}</div>
-              </Td>
-              <Td label="Severity"><Badge value={flag.severity} /></Td>
-              <Td label="Scope" className="text-xs"><ScopeLink scopeType={flag.scopeType} scopeId={flag.scopeId} /></Td>
-              <Td label="Status"><Badge value={flag.status} /></Td>
-              <Td label="Rule" className="figure text-xs">{flag.ruleVersion ?? "—"}</Td>
-              <Td label="Action">
+            <li key={flag.id} className="grid items-center gap-x-6 gap-y-2 px-4 py-4 text-[13px] sm:px-5 lg:grid-cols-[minmax(0,1fr)_12rem_minmax(16rem,0.8fr)]">
+              <div>
+                <div className="mb-1 flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold">{flagTitles[flag.code]}</h2>
+                  {flag.status === "CLEARED" ? <Chip tone="onfile">Cleared</Chip> : (
+                    <Chip tone={flag.severity === "CRITICAL" ? "gap" : flag.severity === "WARN" ? "pending" : "neutral"}>
+                      {{ CRITICAL: "Critical", WARN: "Warning", INFO: "Info" }[flag.severity]}
+                    </Chip>
+                  )}
+                </div>
+                <p className="text-ink-soft">{riskFlagReason(flag.code)}</p>
+              </div>
+              <div className="text-ink-soft">
+                <p>Raised <span className="figure">{formatDubaiDate(flag.raisedAt)}</span></p>
+                {flag.clearedAt && <p>Cleared <span className="figure">{formatDubaiDate(flag.clearedAt)}</span></p>}
+                {flag.ruleVersion && <p className="text-xs">Rule <span className="figure">{flag.ruleVersion}</span></p>}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-5 lg:justify-end">
+                {flag.record?.href ? (
+                  <Link href={flag.record.href} className="inline-flex min-h-11 items-center font-medium underline decoration-sheet-line underline-offset-4 hover:decoration-ink">
+                    {flag.record.label}
+                  </Link>
+                ) : <span className="text-ink-soft">{flag.record?.label ?? "Record unavailable"}</span>}
                 {flag.status === "OPEN" && canAcknowledge && (
                   <form action={ackFlagAction}>
                     <input type="hidden" name="id" value={flag.id} />
-                    <button className="text-xs font-semibold text-navy-500 hover:underline">Acknowledge</button>
+                    <RecordSubmitButton variant="secondary" pendingLabel="Acknowledging…">Acknowledge</RecordSubmitButton>
                   </form>
                 )}
-              </Td>
-            </tr>
+              </div>
+            </li>
           ))}
-        </Table>
+        </ul>
       )}
       {!canAcknowledge && selected.value === "open" && flags.length > 0 && (
-        <p className="mt-3 text-xs text-muted">Open flags can be acknowledged by an authorized manager or fiduciary.</p>
+        <SheetNote className="mt-3">Open flags can be acknowledged by an authorized manager or fiduciary.</SheetNote>
       )}
-    </>
+    </RecordScope>
   );
 }

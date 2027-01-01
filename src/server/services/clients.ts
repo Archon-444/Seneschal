@@ -34,9 +34,10 @@ export async function getClient(ctx: AuthzContext, id: string) {
 export async function createClient(
   ctx: AuthzContext,
   data: { displayName: string; contactInfo?: Record<string, unknown>; notes?: string },
+  db: Prisma.TransactionClient = prisma,
 ) {
   require_(ctx, "clients.write");
-  const client = await prisma.clientPrincipal.create({
+  const client = await db.clientPrincipal.create({
     data: {
       workspaceId: ctx.workspaceId,
       displayName: data.displayName,
@@ -52,7 +53,7 @@ export async function createClient(
     verb: "client.create",
     objectType: "ClientPrincipal",
     objectId: client.id,
-  });
+  }, db);
   return client;
 }
 

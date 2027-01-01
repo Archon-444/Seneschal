@@ -6,13 +6,13 @@ some as bare strings. The split is intentional. This note is the map for #58.
 ## Relational (enforced)
 
 These columns always point at one table. The database rejects an insert or
-update that names a missing row (`P2003`). Parent rows that are still referenced
-cannot be hard-deleted (`ON DELETE RESTRICT`); archive them instead.
+update that names a missing row (`P2003`). Most references below restrict deletion. The two optional tenancy links marked
+`SET NULL` clear their reference if the parent is deleted. Prefer archival.
 
 | Column | Target | Notes |
 | --- | --- | --- |
 | `Tenancy.propertyId` | `Property` | original schema |
-| `Tenancy.renewsFromTenancyId` | `Tenancy` | successor lineage |
+| `Tenancy.renewsFromTenancyId` | `Tenancy` | successor lineage, `ON DELETE SET NULL` |
 | `Tenancy.contractDocId` | `Document` | PR5 / H3; `ON DELETE SET NULL` |
 | `Tenancy.landlordContactId` | `Contact` | #58 |
 | `Tenancy.tenantContactId` | `Contact` | #58 |

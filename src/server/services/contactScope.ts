@@ -18,6 +18,8 @@ import { resolveDelegateScopeIds } from "./delegateScope";
 export interface ContactScopeIds {
   contactId: string;
   propertyIds: string[];
+  /** Current ownership only, excluding units reached through a lease. */
+  ownedPropertyIds: string[];
   tenancyIds: string[];
   paymentItemIds: string[];
   proofRequestIds: string[];
@@ -48,8 +50,14 @@ export async function resolveContactScopeIds(
   db: Db = prisma,
 ): Promise<ContactScopeIds> {
   let propertyIds: string[] = [];
+  let ownedPropertyIds: string[] = [];
   let tenancyIds: string[] = [];
   let passportIds: string[] = [];
+
+  // A membership can outlive an archived contact. Keep list and by-id reads
+  // scoped to an active contact even when a request already holds a context.
+  const contact = await db.contact.findFirst({ where: { workspaceId, id: contactId, archivedAt: null }, select: { id: true } });
+  if (!contact) return { contactId, propertyIds, ownedPropertyIds, tenancyIds, paymentItemIds: [], proofRequestIds: [], passportIds };
 
   if (role === "TENANT") {
     // Active tenancies only: a departed tenant must NOT retain scope over a unit
@@ -77,7 +85,7 @@ export async function resolveContactScopeIds(
       where: { workspaceId, ownerContactId: contactId },
       select: { id: true },
     });
-    const ownedPropertyIds = owned.map((p) => p.id);
+    ownedPropertyIds = owned.map((p) => p.id);
     const landlordTenancies = await db.tenancy.findMany({
       where: { workspaceId, landlordContactId: contactId, archivedAt: null },
       select: { id: true, propertyId: true },
@@ -103,7 +111,7 @@ export async function resolveContactScopeIds(
   });
   const proofRequestIds = proofRequests.map((r) => r.id);
 
-  return { contactId, propertyIds, tenancyIds, paymentItemIds, proofRequestIds, passportIds };
+  return { contactId, propertyIds, ownedPropertyIds, tenancyIds, paymentItemIds, proofRequestIds, passportIds };
 }
 
 /** Prisma OR-clause matching scope-polymorphic rows inside a persona's scope. */
@@ -193,9 +201,14 @@ export async function contactScopedWhere(
     case "PAYMENT_ITEM":
       return { workspaceId: ws, tenancyId: { in: ids.tenancyIds } };
     case "DEADLINE":
+      // A former landlord retains dates tied to their contract. Standalone
+      // property reminders belong to the current owner.
       return {
         workspaceId: ws,
-        OR: [{ tenancyId: null, propertyId: { in: ids.propertyIds } }, { tenancyId: { in: ids.tenancyIds } }],
+        OR: [
+          { tenancyId: null, propertyId: { in: ctx.role === "LANDLORD" ? ids.ownedPropertyIds : ids.propertyIds } },
+          { tenancyId: { in: ids.tenancyIds } },
+        ],
       };
     case "DOCUMENT":
       return { workspaceId: ws, OR: scopeMatchClausesContact(ids) };

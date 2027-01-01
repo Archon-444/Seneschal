@@ -14,7 +14,10 @@ test("operator completes the renewal loop and can inspect the successor evidence
   const manifest = await readManifest();
   const tenancyId = manifest.workflowTenancyId;
 
-  await page.goto(`/renewals/${tenancyId}`);
+  // Reopen a bookmarked receipt. The first save must fetch the new
+  // record even when it resolves to exactly this URL again.
+  await page.goto(`/renewals/${tenancyId}?view=case&receipt=ASSESS_SOURCE#saved-step`);
+  await expect(page.locator("#saved-step")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Capture index source" }).first()).toBeVisible();
   await page.getByLabel("Index average market rent (AED/yr)").fill("100000");
   await page.getByLabel("Captured on").fill(new Date().toISOString().slice(0, 10));
@@ -63,6 +66,8 @@ test("operator completes the renewal loop and can inspect the successor evidence
   await expect(tenant.getByRole("heading", { name: "Renewal offer" })).toBeVisible();
   await expect(tenant.getByText("AED 84,000").first()).toBeVisible();
   await tenant.getByRole("button", { name: "Accept offer" }).click();
+  await expect(tenant.locator("form")).toContainText("4 cheques");
+  await tenant.getByRole("button", { name: /Confirm acceptance/ }).click();
   await expect(tenant.getByText(/acceptance has been recorded/i)).toBeVisible();
   await tenant.close();
 

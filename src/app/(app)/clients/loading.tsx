@@ -1,9 +1,5 @@
-import { SkeletonPage, SkeletonTable } from "@/components/Skeleton";
+import { SkeletonPage } from "@/components/Skeleton";
 
 export default function Loading() {
-  return (
-    <SkeletonPage kpis={false}>
-      <SkeletonTable rows={6} />
-    </SkeletonPage>
-  );
+  return <SkeletonPage layout="portfolio" label="Loading clients…" />;
 }

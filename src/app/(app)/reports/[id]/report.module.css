@@ -1,0 +1,26 @@
+/* Keep fixed columns and repeating headers on paper, even when printing from a phone. */
+@media screen and (max-width: 63.99rem) {
+  .report thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .report tr {
+    display: block;
+    padding-block: 0.6rem;
+  }
+
+  .report td {
+    display: grid;
+    grid-template-columns: 35% minmax(0, 1fr);
+    gap: 0.5rem;
+    padding: 0.25rem 0;
+  }
+
+  .report td > span {
+    display: block;
+  }
+}

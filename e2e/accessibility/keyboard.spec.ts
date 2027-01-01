@@ -122,5 +122,23 @@ test.describe("operator keyboard primitives", () => {
     await expect(page.getByRole("alertdialog", { name: "Record cheque as bounced?" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
+
+    // An interruption after confirming is different from cancelling the dialog.
+    let attempts = 0;
+    await page.route("**/properties/**", (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      attempts++;
+      return route.abort();
+    });
+    await trigger.press("Enter");
+    const dialog = page.getByRole("alertdialog", { name: "Record cheque as bounced?" });
+    await dialog.getByRole("button", { name: "Record bounced" }).press("Enter");
+    await expect(dialog.getByRole("alert")).toBeFocused();
+    await expect(dialog.getByRole("button", { name: "Reload page" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(trigger).toBeFocused();
+    await trigger.press("Enter");
+    await expect(dialog.getByRole("button", { name: "Record bounced" })).toHaveCount(0);
+    expect(attempts).toBe(1);
   });
 });

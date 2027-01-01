@@ -1,184 +1,153 @@
 import { notFound, redirect } from "next/navigation";
-import Link from "next/link";
+import { Chip, RecordFootnote, RecordScope, Sheet, SheetHeading, SheetNote } from "@/components/record/kit";
+import { WorkspaceHeader } from "@/components/record/WorkspaceHeader";
+import { formatAed } from "@/lib/money";
 import { requireCtx } from "@/server/auth/request";
-import { isPersonaRole } from "@/server/authz";
-import { getTenancy } from "@/server/services/tenancies";
-import { listOffersForTenant } from "@/server/services/renewals";
+import { AuthzError, hasCapability, isPersonaRole } from "@/server/authz";
+import { renewalDate, todayInDubai } from "@/server/calculators/dates";
+import { excludeSettledRenewals } from "@/server/services/deadlines";
+import { listDocuments } from "@/server/services/documents";
 import { listTenancyReceipts } from "@/server/services/payments";
-import { listDocuments, getDocumentUrl } from "@/server/services/documents";
-import { formatDubaiDate } from "@/server/calculators/dates";
-import { Badge, Card, EmptyState, Field, inputClass, KpiCard, Money, PageHeader, Reminder, Table, Td } from "@/components/ui";
-import { SubmitButton } from "@/components/SubmitButton";
-import { respondToOfferAction, uploadTenancyDocumentAction, viewReceiptAction } from "./actions";
+import { paymentSummary } from "@/server/services/portalHome";
+import { listOffersForTenant } from "@/server/services/renewals";
+import { getTenancy } from "@/server/services/tenancies";
+import { DateStamp, FileList, PaymentFocus, Schedule, UpcomingDates, portalColumns, portalLink, propertyLabel } from "../../records";
+import { RecordTarget } from "@/components/record/RecordTarget";
+import { AddDocument, OfferResponse } from "./TenancyForms";
 
-function propLabel(p: { community: string; building: string | null; unitNo: string | null }): string {
-  return [p.building, p.unitNo ? `Unit ${p.unitNo}` : null, p.community].filter(Boolean).join(" · ");
+type Offers = Awaited<ReturnType<typeof listOffersForTenant>>;
+
+function Renewal({ tenancyId, offers, rent, unit, currentEnd }: {
+  tenancyId: string; offers: Offers; rent: number; unit: string; currentEnd: Date;
+}) {
+  const latest = offers.find((offer) => offer.canRespond) ?? offers[0];
+  if (!latest) return null;
+  const prior = offers.filter((offer) => offer.id !== latest.id);
+  const amount = formatAed(String(latest.annualRent));
+  const start = latest.proposedStartDate ?? latest.startDate;
+  const term = (
+    <>
+      {start ? <p>Starts <DateStamp date={start} /></p> : latest.canRespond && (
+        <p>Expected start <DateStamp date={renewalDate(currentEnd).date} /> based on the current tenancy end date.</p>
+      )}
+      {latest.proposedEndDate && <p>Ends <DateStamp date={latest.proposedEndDate} /></p>}
+      {latest.termMonths != null && <p>Term · <span className="figure">{latest.termMonths}</span> {latest.termMonths === 1 ? "month" : "months"}</p>}
+    </>
+  );
+  const status = latest.status === "ACCEPTED" ? "Accepted" : latest.status === "COUNTERED" ? "Counteroffer recorded"
+    : latest.status === "WITHDRAWN" ? "Withdrawn" : "Closed";
+  return (
+    <Sheet label="Renewal proposal">
+      <SheetHeading meta={<Chip tone={latest.canRespond ? "pending" : latest.status === "ACCEPTED" ? "onfile" : "neutral"}>
+        <span id="proposal-status">{latest.canRespond ? "Awaiting your reply" : status}</span>
+      </Chip>}>
+        <RecordTarget id="renewal" title="Renewal proposal" describedBy="proposal-status" />
+      </SheetHeading>
+      <p className="text-sm text-ink-soft">{latest.party === "TENANT" ? "Your terms" : "Landlord’s terms"} · Version <span className="figure">{latest.version}</span></p>
+      <dl className="my-3 flex flex-wrap gap-x-7 gap-y-3 text-[13px]">
+        <div><dt className="text-ink-muted">Current annual rent</dt><dd className="figure mt-1 text-base">{formatAed(rent)}</dd></div>
+        <div><dt className="text-ink-muted">Proposed annual rent</dt><dd className="figure mt-1 text-base font-semibold">{amount}</dd></div>
+        <div><dt className="text-ink-muted">Payment schedule</dt><dd className="mt-1 text-base">{latest.paymentSchedule}</dd></div>
+      </dl>
+      <div className="space-y-1 text-sm text-ink-soft">
+        {term}
+        {latest.paymentMethod && <p>Payment method · {latest.paymentMethod}</p>}
+        {latest.note && <p className="whitespace-pre-wrap">{latest.note}</p>}
+      </div>
+      {latest.canRespond && (
+        <OfferResponse key={latest.id} tenancyId={tenancyId} offerId={latest.id}>
+          <div className="space-y-2 border-y border-rule py-3 text-sm">
+            <p className="font-semibold"><bdi>{unit}</bdi> · Version <span className="figure">{latest.version}</span></p>
+            <p><span className="figure font-semibold">{amount}</span> per year · <bdi>{latest.paymentSchedule}</bdi>
+              {latest.paymentMethod && <> · <bdi>{latest.paymentMethod}</bdi></>}</p>
+            <div className="space-y-1 text-ink-soft">{term}</div>
+            {latest.note && <p dir="auto" className="whitespace-pre-wrap">{latest.note}</p>}
+          </div>
+          <p className="text-sm leading-relaxed">
+            Confirming records your acceptance of this version. You cannot change your response here.
+            Signing the contract and registering it with Ejari are separate steps.
+          </p>
+        </OfferResponse>
+      )}
+      {!!prior.length && (
+        <details className="mt-3 border-t border-rule">
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Earlier terms ({prior.length})</summary>
+          <ol className="divide-y divide-rule text-sm">
+            {prior.map((o) => <li key={o.id} className="py-2">
+              <span className="figure">v{o.version}</span> · {o.party === "TENANT" ? "Your terms" : "Landlord"} · <span className="figure">{formatAed(String(o.annualRent))}</span> · {o.paymentSchedule} · {o.status[0] + o.status.slice(1).toLowerCase()}
+            </li>)}
+          </ol>
+        </details>
+      )}
+    </Sheet>
+  );
 }
 
-// TENANT-scoped tenancy detail (2B #15). getTenancy enforces the persona contact
-// scope, so a tenant only ever reaches their own tenancy; a LANDLORD reaches one on
-// a property they own. Read-only — this is the record kept on the tenant's behalf.
-export default async function TenancyDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function TenancyDetailPage({ params, searchParams }: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ lease?: string }>;
+}) {
   const ctx = await requireCtx();
   if (!isPersonaRole(ctx.role)) redirect("/portal");
   const { id } = await params;
-  // Out-of-scope/missing tenancy → a real 404, matching the operator detail routes.
-  // getTenancy throws AuthzError(404) (no NEXT_* digest), which the client error
-  // boundary can't see, so convert here. Re-throw genuine control-flow signals
-  // (redirect/notFound) rather than swallowing them into a 404.
-  let tenancy!: Awaited<ReturnType<typeof getTenancy>>;
-  try {
-    tenancy = await getTenancy(ctx, id);
-  } catch (e) {
-    if (((e as { digest?: string })?.digest ?? "").startsWith("NEXT_")) throw e;
-    notFound();
-  }
-
-  const docs = await listDocuments(ctx, { scopeType: "TENANCY", scopeId: id });
-  const docLinks = await Promise.all(
-    docs.map(async (d) => ({ doc: d, url: (await getDocumentUrl(ctx, d.id)).url })),
-  );
-  const nextPayment = tenancy.paymentItems.find((p) => p.status === "SCHEDULED" || p.status === "REQUESTED");
-  const offers = ctx.role === "TENANT" ? await listOffersForTenant(ctx, id) : [];
-  const openOffer = offers.find((o) => o.status === "SENT" || o.status === "COUNTERED");
-  // Receipt vault: map each payment item to its receipt document, if any.
-  const receipts = await listTenancyReceipts(ctx, id);
-  const receiptByItem = new Map(receipts.map((d) => [d.scopeId!, d]));
+  const { lease } = await searchParams;
+  const back = ctx.role === "LANDLORD" && (lease === "future" || lease === "current" || lease === "none") ? `/portal?lease=${lease}` : "/portal";
+  const today = todayInDubai();
+  const t = await getTenancy(ctx, id).catch((error) => {
+    if (error instanceof AuthzError) notFound();
+    throw error;
+  });
+  const [docs, offers, receipts, dates] = await Promise.all([
+    listDocuments(ctx, { scopeType: "TENANCY", scopeId: id }),
+    ctx.role === "TENANT" ? listOffersForTenant(ctx, id) : [],
+    listTenancyReceipts(ctx, id),
+    excludeSettledRenewals(ctx.workspaceId, t.deadlines.filter((d) => d.workspaceId === ctx.workspaceId && d.dueAt >= today)),
+  ]);
+  const unit = propertyLabel(t.property);
+  const items = t.paymentItems.filter((item) => item.workspaceId === ctx.workspaceId);
+  // Newest first. Do not replace a current receipt with an older attachment.
+  const byItem = new Map<string, string>();
+  for (const doc of receipts) if (doc.scopeId && !byItem.has(doc.scopeId)) byItem.set(doc.scopeId, doc.id);
+  const archived = t.archivedAt || t.status === "ARCHIVED";
 
   return (
-    <>
-      <Link href="/portal" className="mb-2 inline-block text-sm text-muted hover:underline">← Portal</Link>
-      <PageHeader
-        eyebrow="Your tenancy"
-        title={propLabel(tenancy.property)}
-        subtitle={tenancy.ejariNo ? `Ejari ${tenancy.ejariNo}` : "Ejari not recorded"}
-        actions={<Badge value={tenancy.status} />}
-      />
-
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <KpiCard label="Annual rent" value={<Money amount={String(tenancy.annualRent)} />} />
-        <KpiCard
-          label="Term"
-          value={<span className="text-lg">{formatDubaiDate(tenancy.startDate)} → {formatDubaiDate(tenancy.endDate)}</span>}
-          sub={tenancy.depositAmount != null ? `Deposit AED ${Number(tenancy.depositAmount).toLocaleString("en-AE")}` : undefined}
-        />
-        <KpiCard
-          label="Next payment"
-          value={nextPayment ? <Money amount={String(nextPayment.amount)} /> : "—"}
-          sub={nextPayment ? `Due ${formatDubaiDate(nextPayment.dueDate)}` : "Nothing scheduled"}
-          tone="warn"
-        />
+    <RecordScope>
+      <div className="max-w-[1440px] [overflow-wrap:anywhere]">
+        <a href={back} className={`${portalLink} mb-1`}><span aria-hidden>←</span> Back to portal</a>
+        <WorkspaceHeader title={unit}
+          summary={<><DateStamp date={t.startDate} /> – <DateStamp date={t.endDate} /> · {t.ejariNo ? <>Ejari <span className="figure">{t.ejariNo}</span></> : "Ejari not recorded"}</>}
+          actions={<Chip tone={archived ? "neutral" : "onfile"}>{archived ? "Archived" : t.status[0] + t.status.slice(1).toLowerCase().replaceAll("_", " ")}</Chip>} />
+        {offers.some((offer) => offer.canRespond) && (
+          <a href="#renewal" className={`${portalLink} mb-3`}>Review renewal proposal <span aria-hidden>↓</span></a>
+        )}
+        <div className={portalColumns}>
+          <div className="min-w-0 space-y-5">
+            <Sheet label="Payment schedule">
+              <SheetHeading><RecordTarget id="payments" title="Payment schedule" /></SheetHeading>
+              <PaymentFocus summary={paymentSummary(items, today)} today={today} />
+              <div className="my-3 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-ink-soft">
+                <p>Annual rent <span className="figure font-semibold">{formatAed(String(t.annualRent))}</span></p>
+                {t.depositAmount != null && <p>Deposit <span className="figure">{formatAed(String(t.depositAmount))}</span></p>}
+              </div>
+              {!!items.length && <div className="border-t border-rule"><Schedule items={items} receipts={byItem} today={today} /></div>}
+              <SheetNote>Seneschal records payment status and never holds or moves funds.</SheetNote>
+            </Sheet>
+            {!!offers.length && <Renewal tenancyId={id} offers={offers} rent={Number(t.annualRent)} unit={unit} currentEnd={t.endDate} />}
+          </div>
+          <div className="min-w-0 space-y-5">
+            <UpcomingDates dates={dates} today={today} detail />
+            <Sheet label="Documents">
+              <SheetHeading>
+                <RecordTarget id="documents" title="Documents" describedBy="document-count" />
+              </SheetHeading>
+              <span className="sr-only" id="document-count">{docs.length} {docs.length === 1 ? "file" : "files"} on this tenancy</span>
+              {docs.length ? <FileList files={docs} /> : <SheetNote>No documents on this tenancy yet.</SheetNote>}
+              {!archived && hasCapability(ctx, "tenancies.upload") && <AddDocument tenancyId={id} />}
+            </Sheet>
+          </div>
+        </div>
+        <RecordFootnote>Check the contract dates and Ejari number before using a document or responding to a proposal.</RecordFootnote>
       </div>
-
-      {ctx.role === "TENANT" && offers.length > 0 && (
-        <Card className="mb-6">
-          <h2 className="mb-3 text-[15px] font-semibold text-navy-900">Renewal proposal</h2>
-          <Table stack headers={["v", "From", "Annual rent", "Payment", "Status"]}>
-            {offers.map((o) => (
-              <tr key={o.id}>
-                <Td label="v" className="figure">{o.version}</Td>
-                <Td label="From">{o.party}</Td>
-                <Td label="Annual rent"><Money amount={String(o.annualRent)} /></Td>
-                <Td label="Payment">{o.paymentSchedule}</Td>
-                <Td label="Status"><Badge value={o.status} /></Td>
-              </tr>
-            ))}
-          </Table>
-          {openOffer && openOffer.party === "LANDLORD" && (
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <form action={respondToOfferAction} className="rounded border border-line p-3">
-                <input type="hidden" name="tenancyId" value={id} />
-                <input type="hidden" name="offerId" value={openOffer.id} />
-                <input type="hidden" name="action" value="ACCEPT" />
-                <p className="mb-2 text-sm text-navy-700">Accept the proposed terms.</p>
-                <SubmitButton pendingLabel="Accepting…">Accept</SubmitButton>
-              </form>
-              <form action={respondToOfferAction} className="rounded border border-line p-3">
-                <input type="hidden" name="tenancyId" value={id} />
-                <input type="hidden" name="offerId" value={openOffer.id} />
-                <input type="hidden" name="action" value="COUNTER" />
-                <p className="mb-2 text-sm text-navy-700">Counter with your own terms.</p>
-                <div className="grid gap-2">
-                  <Field label="Annual rent (AED)"><input name="annualRent" type="number" min="0" required className={inputClass} /></Field>
-                  <Field label="Payment"><input name="paymentSchedule" required className={inputClass} placeholder="4 cheques" /></Field>
-                  <SubmitButton variant="secondary" pendingLabel="Sending…">Send counter</SubmitButton>
-                </div>
-              </form>
-            </div>
-          )}
-        </Card>
-      )}
-
-      <h2 className="mb-3 text-base font-semibold text-navy-900">Payment schedule</h2>
-      <p className="mb-3 text-xs text-muted">Record-keeping only — Seneschal never holds funds.</p>
-      <Table stack headers={["#", "Due", "Amount", "Instrument", "Status", "Receipt"]}>
-        {tenancy.paymentItems.map((p) => {
-          const receipt = receiptByItem.get(p.id);
-          return (
-            <tr key={p.id}>
-              <Td label="#" className="figure">{p.seq}</Td>
-              <Td label="Due" className="figure">{formatDubaiDate(p.dueDate)}</Td>
-              <Td label="Amount"><Money amount={String(p.amount)} /></Td>
-              <Td label="Instrument">{p.instrument}{p.chequeNo ? ` · ${p.chequeNo}` : ""}</Td>
-              <Td label="Status"><Badge value={p.status} /></Td>
-              <Td label="Receipt">
-                {receipt ? (
-                  <form action={viewReceiptAction}>
-                    <input type="hidden" name="documentId" value={receipt.id} />
-                    <button type="submit" className="text-navy-700 underline underline-offset-2">View</button>
-                  </form>
-                ) : (
-                  <span className="text-muted">—</span>
-                )}
-              </Td>
-            </tr>
-          );
-        })}
-      </Table>
-
-      <section className="mt-8 grid gap-6 lg:grid-cols-2">
-        <div>
-          <h2 className="mb-3 text-base font-semibold text-navy-900">Documents</h2>
-          {docLinks.length === 0 ? (
-            <EmptyState message="No documents on this tenancy yet." />
-          ) : (
-            <Card>
-              <ul className="space-y-2 text-sm">
-                {docLinks.map(({ doc, url }) => (
-                  <li key={doc.id} className="flex items-center justify-between">
-                    <span>{doc.fileName} <span className="text-muted">· {doc.kind.replace(/_/g, " ")}</span></span>
-                    <a href={url} target="_blank" rel="noreferrer" className="text-navy-700 underline underline-offset-2">View</a>
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
-          {ctx.role === "TENANT" && (
-            <Card className="mt-4">
-              <h3 className="mb-2 text-sm font-medium text-navy-900">Add a document</h3>
-              <form action={uploadTenancyDocumentAction} className="flex items-end gap-2">
-                <input type="hidden" name="tenancyId" value={id} />
-                <Field label="File">
-                  <input name="file" type="file" required className={inputClass} />
-                </Field>
-                <SubmitButton pendingLabel="Uploading…">Upload</SubmitButton>
-              </form>
-            </Card>
-          )}
-        </div>
-        <div>
-          <h2 className="mb-3 text-base font-semibold text-navy-900">Coming up</h2>
-          {tenancy.deadlines.length === 0 ? (
-            <EmptyState message="No upcoming deadlines." />
-          ) : (
-            <Card>
-              {tenancy.deadlines.slice(0, 8).map((d) => (
-                <Reminder key={d.id} date={formatDubaiDate(d.dueAt)} title={d.kind.replace(/_/g, " ")} />
-              ))}
-            </Card>
-          )}
-        </div>
-      </section>
-    </>
+    </RecordScope>
   );
 }

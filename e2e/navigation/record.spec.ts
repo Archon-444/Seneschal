@@ -5,21 +5,26 @@ test.use({ storageState: authState.workspaceAdmin });
 
 test("import controls fit narrow screens with long filenames and retain review", async ({ page }) => {
   await page.goto("/imports");
-  const files = ["Upload for review", "Upload CSV"].map((name) =>
-    page.locator("form").filter({ has: page.getByRole("button", { name }) }).locator('input[type="file"]'),
-  );
-  await expect(page.locator('input[type="file"]')).toHaveCount(files.length);
+  await page.getByText("Scan an Ejari certificate", { exact: true }).click();
+  const uploads = [
+    { name: "Upload for review", ext: "pdf", mimeType: "application/pdf" },
+    { name: "Upload CSV", ext: "csv", mimeType: "text/csv" },
+    { name: "Scan Ejari", ext: "pdf", mimeType: "application/pdf" },
+  ];
+  await expect(page.locator('input[type="file"]')).toHaveCount(uploads.length);
   for (const width of [320, 390, 430]) {
     await page.setViewportSize({ width, height: 844 });
-    for (const [i, ext] of ["pdf", "csv"].entries()) {
-      await files[i].setInputFiles({
+    for (const { name, ext, mimeType } of uploads) {
+      const button = page.getByRole("button", { name, exact: true });
+      const file = page.locator("form").filter({ has: button }).locator('input[type="file"]');
+      await expect(file).toBeVisible();
+      await file.setInputFiles({
         name: "renewal-contract-".repeat(10) + "." + ext,
-        mimeType: i ? "text/csv" : "application/pdf", buffer: Buffer.from("fixture"),
+        mimeType, buffer: Buffer.from("fixture"),
       });
-      expect(await files[i].evaluate((element) => element.getBoundingClientRect().right)).toBeLessThanOrEqual(width);
+      expect(await file.evaluate((element) => element.getBoundingClientRect().right)).toBeLessThanOrEqual(width);
+      await expect(button).toBeVisible();
     }
-    await expect(page.getByRole("button", { name: "Upload for review" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Upload CSV" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
 });
@@ -38,9 +43,24 @@ test("numbered register preserves chronology, filters and print context", async 
   await expect(entries.first()).toBeVisible();
   const eventId = await entries.first().getAttribute("id");
   const number = await numberAt(0);
-  await page.setViewportSize({ width: 320, height: 800 });
-  await entries.first().locator("summary").click();
+  const details = entries.first().locator("summary");
+  const numberLabel = String(number).padStart(3, "0");
+  await expect(details).toHaveAccessibleName(new RegExp(`^Technical details for entry ${numberLabel}`));
+  for (const width of [430, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const targets = await entries.first().locator("a, summary").evaluateAll((items) =>
+      items.map((item) => item.getBoundingClientRect().height),
+    );
+    expect(targets.length).toBeGreaterThan(1);
+    expect(Math.min(...targets)).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await details.press("Enter");
+  await expect(entries.first().locator("pre")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await details.press("Space");
+  await expect(details).toBeFocused();
+  await expect(entries.first().locator("pre")).toBeHidden();
   await page.getByRole("link", { name: "Print-ready view" }).click();
   await expect(page).toHaveURL(/type=OFFER_PROPOSED.*print=1/);
   expect(await numberAt(0)).toBe(1);
@@ -64,4 +84,56 @@ test("saving notification frequency confirms and persists the selected value", a
     await page.reload();
     await expect(frequency).toHaveValue(value);
   }
+});
+
+test("an interrupted preference save retains choices and allows one deliberate retry", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/settings");
+  const frequency = page.getByRole("combobox", { name: "Email frequency for Renewals" });
+  const initial = await frequency.inputValue();
+  const choice = initial === "WEEKLY" ? "DAILY" : "WEEKLY";
+  const form = page.locator("form").filter({ has: frequency });
+  const save = form.getByRole("button");
+  const status = form.getByRole("status");
+  let submissions = 0;
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/settings", async (route) => {
+    if (route.request().method() === "POST" && ++submissions === 1) {
+      await hold;
+      return route.abort("failed");
+    }
+    await route.continue();
+  });
+  await frequency.selectOption(choice);
+  try {
+    await save.press("Enter");
+    await expect(status).toHaveText("Saving preferences…");
+    await expect(save).toBeFocused();
+    await expect(save).toBeDisabled();
+    await expect(frequency).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => submissions).toBe(1);
+  } finally {
+    release();
+  }
+  await expect(status).toContainText("Couldn’t confirm the save");
+  await expect(frequency).toHaveValue(choice);
+  await expect(save).toBeEnabled();
+  await expect(save).toBeFocused();
+  expect(submissions).toBe(1);
+  await page.keyboard.press("Enter");
+  await expect(status).toHaveText("Notification preferences saved.");
+  await expect(frequency).toHaveValue(choice);
+  expect(submissions).toBe(2);
+  await page.getByRole("button", { name: "Open navigation menu" }).click();
+  await page.getByRole("dialog", { name: "Navigation menu" }).getByRole("link", { name: "Desk", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Desk", exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(frequency).toHaveValue(choice);
+  await page.reload();
+  await expect(frequency).toHaveValue(choice);
+  await frequency.selectOption(initial);
+  await save.click();
+  await expect(status).toHaveText("Notification preferences saved.");
 });

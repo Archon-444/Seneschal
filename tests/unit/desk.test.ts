@@ -12,6 +12,7 @@ function row(tenancyId: string, action: Partial<RenewalNextAction>, gate = "2027
     propertyId: "property",
     unit: `Marina · ${tenancyId}`,
     ownerName: null,
+    noticeStatus: null,
     noticeGateAt: d(gate),
     daysToGate: 0,
     gatePassed: passed,

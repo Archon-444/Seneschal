@@ -119,33 +119,25 @@ export async function acknowledgeMoveIn(ctx: AuthzContext, id: string, party?: A
     if (party !== "LANDLORD" && party !== "TENANT") throw new AuthzError("Specify the acknowledging party", 422);
     ackParty = party;
   }
-  if (ackParty === "LANDLORD" && m.landlordAckAt) throw new AuthzError("Landlord has already acknowledged", 422);
-  if (ackParty === "TENANT" && m.tenantAckAt) throw new AuthzError("Tenant has already acknowledged", 422);
 
-  const landlordAckAt = ackParty === "LANDLORD" ? new Date() : m.landlordAckAt;
-  const tenantAckAt = ackParty === "TENANT" ? new Date() : m.tenantAckAt;
-  const both = !!(landlordAckAt && tenantAckAt);
-  const updated = await prisma.moveIn.update({
-    where: { id },
-    data: { landlordAckAt, tenantAckAt, status: both ? "COMPLETED" : "PARTIALLY_ACKNOWLEDGED" },
-  });
+  return prisma.$transaction(async (tx) => {
+    // Claim only this party's empty slot. Concurrent updates serialize on the
+    // same row, so RETURNING includes any acknowledgement by the other party.
+    const landlord = ackParty === "LANDLORD";
+    const [claimed] = await tx.moveIn.updateManyAndReturn({
+      where: {
+        id, workspaceId: ctx.workspaceId, tenancyId: m.tenancyId, propertyId: m.propertyId,
+        ...(landlord ? { landlordAckAt: null } : { tenantAckAt: null }),
+      },
+      data: {
+        ...(landlord ? { landlordAckAt: new Date() } : { tenantAckAt: new Date() }),
+        status: "PARTIALLY_ACKNOWLEDGED",
+      },
+    });
+    if (!claimed) throw new AuthzError(landlord ? "Landlord has already acknowledged" : "Tenant has already acknowledged", 422);
 
-  await recordEvidence({
-    workspaceId: ctx.workspaceId,
-    type: "MOVEIN_ACKNOWLEDGED",
-    actorType: ctx.isStaff ? "STAFF" : "USER",
-    actorId: ctx.userId,
-    onBehalfOfId: ctx.onBehalfOfId,
-    scopeType: "TENANCY",
-    scopeId: m.tenancyId,
-    tenancyId: m.tenancyId,
-    propertyId: m.propertyId,
-    payload: { moveInId: id, party: ackParty, byRole: ctx.role },
-  });
-  if (both) {
-    await recordEvidence({
+    const event = {
       workspaceId: ctx.workspaceId,
-      type: "MOVEIN_COMPLETED",
       actorType: ctx.isStaff ? "STAFF" : "USER",
       actorId: ctx.userId,
       onBehalfOfId: ctx.onBehalfOfId,
@@ -153,8 +145,18 @@ export async function acknowledgeMoveIn(ctx: AuthzContext, id: string, party?: A
       scopeId: m.tenancyId,
       tenancyId: m.tenancyId,
       propertyId: m.propertyId,
-      payload: { moveInId: id },
+    } as const;
+    await recordEvidence({
+      ...event,
+      type: "MOVEIN_ACKNOWLEDGED",
+      payload: { moveInId: id, party: ackParty, byRole: ctx.role },
+    }, tx);
+    if (!claimed.landlordAckAt || !claimed.tenantAckAt) return claimed;
+
+    const completed = await tx.moveIn.update({
+      where: { id, workspaceId: ctx.workspaceId }, data: { status: "COMPLETED" },
     });
-  }
-  return updated;
+    await recordEvidence({ ...event, type: "MOVEIN_COMPLETED", payload: { moveInId: id } }, tx);
+    return completed;
+  });
 }

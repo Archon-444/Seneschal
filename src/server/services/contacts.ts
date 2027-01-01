@@ -21,6 +21,7 @@ async function assertContactInDelegateScope(ctx: AuthzContext, contact: { id: st
   const ids = await resolveDelegateScopeIds(ctx);
   const contactIds = await resolveDelegateContactIds(ctx, ids);
   if (!contactIds.includes(contact.id)) throw new AuthzError("Not found", 404);
+  return ids;
 }
 
 /**
@@ -33,6 +34,7 @@ async function assertContactInClientScope(ctx: AuthzContext, contact: { id: stri
   const ids = await resolveClientScopeIds(ctx.workspaceId, ctx.clientPrincipalId!);
   const contactIds = await contactIdsForScope(ctx.workspaceId, ids);
   if (!contactIds.includes(contact.id)) throw new AuthzError("Not found", 404);
+  return ids;
 }
 
 /** The contact-directory `where` for the caller: delegate assigned-set, CLIENT_VIEWER
@@ -88,21 +90,21 @@ export async function getContact(ctx: AuthzContext, id: string) {
 export async function getContactDetail(ctx: AuthzContext, id: string) {
   require_(ctx, "contacts.read");
   const contact = await prisma.contact.findUnique({ where: { id } });
-  if (isDelegateRole(ctx.role)) await assertContactInDelegateScope(ctx, contact);
-  else if (ctx.clientPrincipalId) await assertContactInClientScope(ctx, contact);
-  else assertSameWorkspace(ctx, contact);
 
-  // Restrict the contact's tenancies to the caller's client scope: a CLIENT_VIEWER to
-  // its client, a delegate to its assigned clients' tenancies (so a contact shared
-  // across clients never exposes a sibling client's tenancy).
-  let tenancyFilter: Record<string, unknown> = {};
-  let proofFilter: Record<string, unknown> = {};
+  // A single party can serve multiple clients. Limit both contracts and
+  // assignments to the same scope that admitted the contact to this file.
+  let tenancyFilter: Prisma.TenancyWhereInput = {};
+  let proofFilter: Prisma.ProofRequestWhereInput = {};
   if (isDelegateRole(ctx.role)) {
-    const ids = await resolveDelegateScopeIds(ctx);
+    const ids = await assertContactInDelegateScope(ctx, contact);
     tenancyFilter = { id: inIds(ids.tenancyIds) };
     proofFilter = { id: inIds(ids.proofRequestIds) };
   } else if (ctx.clientPrincipalId) {
+    const ids = await assertContactInClientScope(ctx, contact);
     tenancyFilter = { property: { clientPrincipalId: ctx.clientPrincipalId } };
+    proofFilter = { id: inIds(ids.proofRequestIds) };
+  } else {
+    assertSameWorkspace(ctx, contact);
   }
   const tenancies = await prisma.tenancy.findMany({
     where: {

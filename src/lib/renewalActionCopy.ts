@@ -6,7 +6,7 @@ export type RenewalActionAccess = { canWrite: boolean; canDecide: boolean };
 
 export function canActOnRenewal(action: ActionCopy, access: RenewalActionAccess): boolean {
   if (action.approvalBlocked) return access.canDecide;
-  if (["CAPTURE_INDEX", "VERIFY_INDEX_SOURCE", "OPEN_CASE", "PREPARE_TERMS", "SEND_OFFER"].includes(action.code)) {
+  if (["CAPTURE_INDEX", "VERIFY_INDEX_SOURCE", "OPEN_CASE", "PREPARE_TERMS", "SEND_OFFER", "REVIEW_DELIVERY"].includes(action.code)) {
     return access.canWrite;
   }
   if (["ADD_SERVICE_EVIDENCE", "SERVE_NOTICE", "COMPLETE_RENEWAL"].includes(action.code)) {

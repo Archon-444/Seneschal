@@ -41,7 +41,7 @@ export function ExhibitStrip({
           <span className="figure">{filed}</span> of <span className="figure">{exhibits.length}</span> exhibits on file
         </span>
       </div>
-      <ol className="grid grid-cols-2 gap-1.5 rounded-lg bg-white/60 p-1.5 sm:grid-cols-4 xl:grid-cols-7">
+      <ol className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-1.5 rounded-lg bg-white/60 p-1.5 sm:grid-cols-4 xl:grid-cols-7">
         {exhibits.map((exhibit) => {
           const active = current === exhibit.view && exhibit.state !== "ON_FILE" && exhibit.state !== "NOT_YET";
           return (
@@ -60,12 +60,12 @@ export function ExhibitStrip({
                   >
                     {exhibit.letter}
                   </span>
-                  <b title={exhibit.title} className={`truncate text-[13px] font-semibold ${exhibit.state === "NOT_YET" ? "text-ink-soft" : "text-ink"}`}>
+                  <b title={exhibit.title} className={`[overflow-wrap:anywhere] sm:truncate text-[13px] font-semibold ${exhibit.state === "NOT_YET" ? "text-ink-soft" : "text-ink"}`}>
                     <span className="sr-only">Exhibit {exhibit.letter}, </span>
                     {exhibit.title}
                   </b>
                 </span>
-                <span title={exhibit.note || undefined} className={`truncate text-[12px] ${exhibit.state === "GAP" ? "text-gap" : "text-ink-muted"}`}>
+                <span title={exhibit.note || undefined} className={`[overflow-wrap:anywhere] sm:truncate text-[12px] ${exhibit.state === "GAP" ? "text-gap" : "text-ink-muted"}`}>
                   <span className="sr-only">{STATE_WORD[exhibit.state]}: </span>
                   {[
                     exhibit.note ? <span key="note">{exhibit.note}</span> : null,

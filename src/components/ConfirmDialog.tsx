@@ -1,6 +1,8 @@
 "use client";
 
-import { useId, useRef, type ReactNode } from "react";
+import { unstable_rethrow } from "next/navigation";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useFormStatus } from "react-dom";
 import { Button } from "./ui";
 import { SubmitButton } from "./SubmitButton";
 import { recordButtonClass } from "./record/kit";
@@ -56,11 +58,26 @@ export function ConfirmDialog({
   const { show } = useToast();
   const record = look === "record";
 
-  // Awaits the real action before closing, so SubmitButton's pending state is
-  // visible for the whole round-trip and a thrown error reaches the nearest
-  // error boundary with the dialog still open rather than already dismissed.
+  const submitting = useRef(false);
+  const issue = useRef<HTMLParagraphElement>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  useEffect(() => {
+    if (unconfirmed && dialogRef.current?.open) issue.current?.focus();
+  }, [unconfirmed]);
+
   async function confirmAndClose(formData: FormData) {
-    await action(formData);
+    if (submitting.current) return;
+    submitting.current = true;
+    try {
+      await action(formData);
+    } catch (error) {
+      unstable_rethrow(error);
+      // The action may have committed. Reopening this dialog must not replay it.
+      setUnconfirmed(true);
+      if (!dialogRef.current?.open) show({ tone: "error", message: "Couldn’t confirm the change. Reload the page to check the record." });
+      return;
+    }
+    submitting.current = false;
     if (successMessage) show({ tone: "success", message: successMessage });
     dialogRef.current?.close();
   }
@@ -91,30 +108,41 @@ export function ConfirmDialog({
         <div id={messageId} className={record ? "mt-2 text-[13.5px] leading-relaxed text-ink-soft" : "mt-2 text-sm text-muted"}>
           {message}
         </div>
-        <form action={confirmAndClose} className="mt-5 flex justify-end gap-2">
-          {hiddenFields &&
-            Object.entries(hiddenFields).map(([k, v]) => (
+        {unconfirmed ? (
+          <div className="mt-4">
+            <p role="alert" ref={issue} tabIndex={-1} className="text-sm font-medium text-gap">
+              We couldn’t confirm the change. Reload the page to check the record before trying again.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" className={recordButtonClass("secondary")} onClick={() => dialogRef.current?.close()}>Close</button>
+              <button type="button" className={recordButtonClass()} onClick={() => window.location.reload()}>Reload page</button>
+            </div>
+          </div>
+        ) : (
+          <form action={confirmAndClose} className="mt-5 flex flex-wrap justify-end gap-2">
+            {hiddenFields && Object.entries(hiddenFields).map(([k, v]) => (
               <input key={k} type="hidden" name={k} value={v} />
             ))}
-          {record ? (
-            <>
-              <button type="button" className={recordButtonClass("secondary")} onClick={() => dialogRef.current?.close()}>
-                {cancelLabel}
-              </button>
+            <Dismiss record={record} label={cancelLabel} close={() => dialogRef.current?.close()} />
+            {record ? (
               <RecordSubmitButton variant={tone === "danger" ? "danger" : "primary"}>{confirmLabel}</RecordSubmitButton>
-            </>
-          ) : (
-            <>
-              <Button type="button" variant="secondary" onClick={() => dialogRef.current?.close()}>
-                {cancelLabel}
-              </Button>
-              <SubmitButton variant={tone === "danger" ? "danger" : "primary"}>
-                {confirmLabel}
-              </SubmitButton>
-            </>
-          )}
-        </form>
+            ) : (
+              <SubmitButton variant={tone === "danger" ? "danger" : "primary"}>{confirmLabel}</SubmitButton>
+            )}
+          </form>
+        )}
       </dialog>
     </>
+  );
+}
+
+// Dismissing a dialog after submission cannot cancel a request in progress.
+function Dismiss({ record, label, close }: { record: boolean; label: string; close: () => void }) {
+  const { pending } = useFormStatus();
+  if (pending) return <span role="status" className="self-center text-sm text-ink-soft">Waiting for confirmation…</span>;
+  return record ? (
+    <button type="button" className={recordButtonClass("secondary")} onClick={close}>{label}</button>
+  ) : (
+    <Button type="button" variant="secondary" onClick={close}>{label}</Button>
   );
 }

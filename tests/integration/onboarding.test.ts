@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
-import { onboardTenancy } from "@/server/services/onboarding";
+import { makeDelegate, makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
+import { onboardingRequiresClient, onboardTenancy } from "@/server/services/onboarding";
 import * as contacts from "@/server/services/contacts";
 import * as clients from "@/server/services/clients";
 
@@ -111,8 +111,9 @@ describe("onboardTenancy", () => {
   });
 });
 
-it("rolls back parties, property, tenancy and audit when the optional schedule is invalid", async () => {
+it("rolls back a new client, parties, property, tenancy and audit when the optional schedule is invalid", async () => {
   const snapshot = () => Promise.all([
+    prisma.clientPrincipal.count({ where: { workspaceId: W.workspaceId } }),
     prisma.contact.count({ where: { workspaceId: W.workspaceId } }),
     prisma.property.count({ where: { workspaceId: W.workspaceId } }),
     prisma.tenancy.count({ where: { workspaceId: W.workspaceId } }),
@@ -124,7 +125,7 @@ it("rolls back parties, property, tenancy and audit when the optional schedule i
     annualRent: 0.01,
     newLandlord: { name: "New owner" },
     newTenant: { name: "New tenant" },
-    newProperty: { clientPrincipalId: clientId, community: "New community" },
+    newProperty: { newClientName: "New client", community: "New community" },
   })).rejects.toThrow("positive installment");
   expect(await snapshot()).toEqual(before);
 });
@@ -140,4 +141,68 @@ it("serializes two onboarding attempts for the same tenancy and keeps one schedu
   expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
   expect(await prisma.tenancy.count({ where: { workspaceId: W.workspaceId, ejariNo: contract.ejariNo } })).toBe(1);
   expect(await prisma.paymentItem.count({ where: { workspaceId: W.workspaceId } })).toBe(contract.chequeCount);
+});
+
+describe("inline client creation", () => {
+  it("sets up an empty fiduciary workspace, then reuses its client and both contacts", async () => {
+    const { ctx, workspaceId } = await makeWorkspace("Empty");
+    expect(await onboardingRequiresClient(ctx)).toBe(true);
+    const first = await onboardTenancy(ctx, {
+      ...contract,
+      newLandlord: { name: "Owner" },
+      newTenant: { name: "Tenant" },
+      newProperty: { newClientName: "  Al Noor  ", community: "Marina", unitNo: "3" },
+    });
+    const client = await prisma.clientPrincipal.findFirstOrThrow({ where: { workspaceId } });
+    expect(client.displayName).toBe("Al Noor");
+    expect(await prisma.property.findUniqueOrThrow({ where: { id: first.propertyId } })).toMatchObject({
+      workspaceId, clientPrincipalId: client.id,
+    });
+    expect(await prisma.auditEvent.count({ where: { workspaceId, objectId: client.id, verb: "client.create" } })).toBe(1);
+    const second = await onboardTenancy(ctx, {
+      ...contract, ejariNo: "Second unit",
+      newProperty: { clientPrincipalId: client.id, community: "Marina", unitNo: "4" },
+      tenantContactId: first.tenantContactId!,
+      landlordContactId: first.landlordContactId!,
+    });
+    expect(second.tenantContactId).toBe(first.tenantContactId);
+    expect(second.landlordContactId).toBe(first.landlordContactId);
+    expect(await prisma.contact.count({ where: { workspaceId } })).toBe(2);
+    expect(await prisma.clientPrincipal.count({ where: { workspaceId } })).toBe(1);
+  });
+
+  it("allows a property without a client only where the workspace permits it", async () => {
+    const input = { ...contract, newProperty: { community: "JVC" } };
+    await expect(onboardTenancy(W.ctx, input)).rejects.toMatchObject({ status: 422 });
+    const owner = await makeWorkspace("Owner", { type: "OWNER" });
+    expect(await onboardingRequiresClient(owner.ctx)).toBe(false);
+    await expect(onboardTenancy(owner.ctx, input)).resolves.toHaveProperty("tenancyId");
+  });
+
+  it("refuses a missing permission, an ambiguous selection and a stale or out-of-scope client", async () => {
+    const agent = await makeDelegate(W.workspaceId, []);
+    const other = await makeWorkspace("Other");
+    const newProperty = { community: "JVC", newClientName: "Another client" };
+    const existing = { ...contract, newProperty: { community: "JVC", clientPrincipalId: clientId } };
+    await expect(onboardTenancy(agent.ctx, { ...contract, newProperty })).rejects.toMatchObject({ status: 403 });
+    await expect(onboardTenancy(W.ctx, {
+      ...contract, newProperty: { ...newProperty, clientPrincipalId: clientId },
+    })).rejects.toMatchObject({ status: 422 });
+    await expect(onboardTenancy(other.ctx, existing)).rejects.toMatchObject({ status: 404 });
+    await clients.archiveClient(W.ctx, clientId);
+    await expect(onboardTenancy(W.ctx, existing)).rejects.toMatchObject({ status: 404 });
+    expect(await prisma.property.count()).toBe(0);
+    expect(await prisma.clientPrincipal.count()).toBe(1);
+  });
+
+  it("requires explicit reuse when concurrent submissions name the same client", async () => {
+    const submit = (name: string, unitNo: string) => onboardTenancy(W.ctx, {
+      ...contract, ejariNo: unitNo, newProperty: { newClientName: name, community: "Marina", unitNo },
+    });
+    const results = await Promise.allSettled([submit("Palm Group", "5"), submit(" palm GROUP ", "6")]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")).toMatchObject({ reason: { status: 409 } });
+    expect(await prisma.clientPrincipal.count({ where: { workspaceId: W.workspaceId } })).toBe(2);
+    expect(await prisma.property.count({ where: { workspaceId: W.workspaceId } })).toBe(1);
+  });
 });

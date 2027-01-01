@@ -74,6 +74,20 @@ test.describe("operator visual contract", () => {
     });
   }
 
+  test("rent comparison with supporting details visual", async ({ page }) => {
+    await page.goto("/renewals?mode=rents");
+    await page.getByRole("button", { name: /Details for .*Pending Evidence Tower/ }).click();
+    await settled(page, "Attach proof of notice delivery");
+    await snapshot(page, "renewal-comparison.png", { fullPage: true });
+  });
+
+  test("mobile renewal actions visual", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/renewals");
+    await settled(page, "Index-based position");
+    await snapshot(page, "renewal-actions-mobile.png");
+  });
+
   for (const [name, tenancyKey, view] of [
     ["renewal-source-missing", "sourceMissingTenancyId", "case"],
     ["renewal-awaiting-evidence", "pendingEvidenceTenancyId", "case"],

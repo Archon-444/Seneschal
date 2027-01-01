@@ -1,6 +1,7 @@
 import { prisma } from "../db";
 import { type AuthzContext, AuthzError, require_ } from "../authz";
 import { recordAudit } from "../audit";
+import { createClient } from "./clients";
 import { createContact, getContact } from "./contacts";
 import { createProperty, getProperty } from "./properties";
 import { createTenancy, lockTenancyWrites } from "./tenancies";
@@ -33,6 +34,7 @@ export interface OnboardInput {
   propertyId?: string;
   newProperty?: {
     clientPrincipalId?: string;
+    newClientName?: string;
     community: string;
     building?: string;
     unitNo?: string;
@@ -63,10 +65,31 @@ export interface OnboardResult {
   tenantContactId: string | null;
 }
 
+export async function onboardingRequiresClient(ctx: AuthzContext) {
+  require_(ctx, "tenancies.write");
+  const workspace = await prisma.workspace.findUniqueOrThrow({
+    where: { id: ctx.workspaceId },
+    select: { type: true },
+  });
+  return workspace.type === "FIDUCIARY";
+}
+
 export async function onboardTenancy(ctx: AuthzContext, input: OnboardInput): Promise<OnboardResult> {
   // creating a tenancy is the gating capability; the sub-calls additionally
   // enforce contacts.write / properties.write for the new-record paths.
   require_(ctx, "tenancies.write");
+  if (input.newProperty?.newClientName !== undefined) {
+    require_(ctx, "clients.write");
+    if (input.propertyId || input.newProperty.clientPrincipalId || !input.newProperty.newClientName.trim()) {
+      throw new AuthzError("Choose an existing client or enter a new client name.", 422);
+    }
+  }
+  if (input.noticePeriodDays !== undefined && (!Number.isInteger(input.noticePeriodDays) || input.noticePeriodDays < 1)) {
+    throw new AuthzError("Enter a positive notice period in whole days.", 422);
+  }
+  if (input.chequeCount !== undefined && (!Number.isInteger(input.chequeCount) || input.chequeCount < 0 || input.chequeCount > 12)) {
+    throw new AuthzError("Enter a cheque count between 0 and 12.", 422);
+  }
   if (input.chequeCount && input.chequeCount > 0) require_(ctx, "payments.write");
   // Clone the mutable assignment book so a rolled-back assignment never leaks into the caller context.
   ctx = { ...ctx, delegatePropertyIds: [...ctx.delegatePropertyIds] };
@@ -102,9 +125,29 @@ export async function onboardTenancy(ctx: AuthzContext, input: OnboardInput): Pr
       await getProperty(ctx, input.propertyId);
       propertyId = input.propertyId;
     } else if (input.newProperty) {
+      const community = input.newProperty.community.trim();
+      if (!community) throw new AuthzError("Enter the community for the new property.", 422);
+      let clientPrincipalId = input.newProperty.clientPrincipalId;
+      const displayName = input.newProperty.newClientName?.trim();
+      if (displayName) {
+        // The workspace lock serializes concurrent onboarding submissions. Never silently
+        // attach a property to an existing client merely because two names match.
+        const duplicate = await tx.clientPrincipal.findFirst({
+          where: { workspaceId: ctx.workspaceId, archivedAt: null, displayName: { equals: displayName, mode: "insensitive" } },
+          select: { id: true },
+        });
+        if (duplicate) throw new AuthzError("A client with this name already exists. Select the existing client or enter a distinct name.", 409);
+        clientPrincipalId = (await createClient(ctx, { displayName }, tx)).id;
+      } else if (clientPrincipalId) {
+        const client = await tx.clientPrincipal.findFirst({
+          where: { id: clientPrincipalId, workspaceId: ctx.workspaceId, archivedAt: null },
+          select: { id: true },
+        });
+        if (!client) throw new AuthzError("Not found", 404);
+      }
       const p = await createProperty(ctx, {
-        clientPrincipalId: input.newProperty.clientPrincipalId ?? null,
-        community: input.newProperty.community,
+        clientPrincipalId: clientPrincipalId ?? null,
+        community,
         building: input.newProperty.building,
         unitNo: input.newProperty.unitNo,
         propertyType: input.newProperty.propertyType,

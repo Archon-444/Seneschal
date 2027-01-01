@@ -1,6 +1,7 @@
 # Static assets
 
-Files here are served from the site root (e.g. `public/x.png` → `/x.png`).
+Files here are public. For example, `public/arch-skyline.svg` is available at
+`/arch-skyline.svg`. Keep private documents and credentials outside this directory.
 
 ## The Arch
 

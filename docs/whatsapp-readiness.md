@@ -1,38 +1,39 @@
-# WhatsApp readiness — ops tracking (T9.3)
+# WhatsApp readiness
 
-**Code status: built, off by default.** The Meta Cloud API adapter
-(`src/server/notify/whatsapp.ts`) and the signature-verifying webhook
-(`src/app/api/v1/webhooks/whatsapp/route.ts`) are implemented and covered by the
-integration suite (`tests/integration/whatsapp.test.ts`). They sit behind the
-same `notify()` gateway as email. Outbound stays a **safe console no-op** until
-`whatsappConfigured()` (`WHATSAPP_PROVIDER=meta` plus phone-number id and access
-token). The webhook is 404 while the provider is unset, and fails closed without
-`WHATSAPP_APP_SECRET` once the provider is `meta`. Missing webhook secrets do
-**not** keep outbound as a no-op.
+The [Meta adapter](../src/server/notify/whatsapp.ts) sends plain text.
+The [webhook](../src/app/api/v1/webhooks/whatsapp/route.ts) accepts delivery
+updates and incoming messages. See the [integration tests](../tests/integration/whatsapp.test.ts).
 
-Going live is therefore **an ops/approval step, not a code change.** The
-remaining work is the Meta Business approvals, template catalogue, sender number
-and opt-in flow tracked below.
+Delivery is off by default. The [notification gateway](../src/server/notify/index.ts)
+checks channel preference, sender configuration, a phone number and active
+`MESSAGING` consent for the recipient in the workspace. If a WhatsApp
+request fails those checks the gateway falls back to email. An unavailable
+fallback address can fail delivery. Disabling WhatsApp alone does not stop
+email delivery.
 
-## Env
+The catalogue below is a proposal. Verify sender approval, consent collection
+and permitted message types before launch. Template-based delivery would
+require implementation and testing in addition to provider approval.
 
-Listed in `.env.example`. Two thresholds — do not conflate them.
+## Configuration
 
-### Outbound (leaves the console no-op)
+See [the environment example](../.env.example). Webhook configuration is
+independent of outbound delivery.
 
-`whatsappConfigured()` is true when all three are set. `notify()` may then send
-real Meta Cloud API messages **even if the webhook secrets below are missing**.
+### Outbound
+
+The adapter can send when all three variables are set and the gateway
+checks pass, even with no webhook credentials.
 
 | Var | Role |
 | --- | --- |
-| `WHATSAPP_PROVIDER` | `meta` to enable the adapter; anything else is a no-op |
+| `WHATSAPP_PROVIDER` | `meta` enables the adapter |
 | `WHATSAPP_PHONE_NUMBER_ID` | Graph API sender |
 | `WHATSAPP_ACCESS_TOKEN` | Graph API bearer |
 
-### Webhook (delivery-status callbacks)
+### Webhook
 
-The route is 404 unless `WHATSAPP_PROVIDER=meta`. These two do **not** gate
-outbound send:
+The route is 404 unless `WHATSAPP_PROVIDER=meta`. Outbound delivery is configured separately.
 
 | Var | Role |
 | --- | --- |
@@ -41,7 +42,7 @@ outbound send:
 
 A complete live channel (outbound **and** a verified webhook) needs all five.
 
-## Ops checklist (no code involved — gates going live)
+## Launch checklist
 
 | Item | Owner | Status |
 | --- | --- | --- |
@@ -69,8 +70,8 @@ Copy constraints apply (no "by law"/"enforceable"/"lawful" phrasing; always
 
 **Outbound (built):** sends route through `notify()` → `whatsappAdapter()`. With
 `WHATSAPP_PROVIDER=meta` the adapter POSTs to the Meta Graph API, passing the
-outbox `idempotencyKey` as `biz_opaque_callback_data` so a crashed-after-accept
-retry isn't a second send.
+outbox `idempotencyKey` as `biz_opaque_callback_data` for callback correlation. The field alone does not guarantee deduplication.
+Reconcile uncertain delivery before retrying.
 
 **Webhook (built):** `GET` is the verify-token handshake; `POST` verifies a
 raw-body HMAC (`x-hub-signature-256`) with `timingSafeEqual` before parsing, then
@@ -79,7 +80,10 @@ runs inline (§7). It is inert (404) unless `WHATSAPP_PROVIDER=meta`, and fails
 closed (500) if `WHATSAPP_APP_SECRET` is unset rather than trusting an
 empty-string HMAC key.
 
-**Inbound proof submission (not yet built):** when added it will reuse the
-email-intake path — provider webhook → Outbox → the same
-`submitProofViaLink`-equivalent pipeline keyed by the tokenized conversation
-reference. The current webhook handles delivery-status callbacks only.
+**Inbound messages** go to the [event handler](../src/server/notify/whatsappEvents.ts).
+It matches the sender’s normalized phone digits across contacts. A single
+match can write the message text, sender and provider ID into permanent
+workspace evidence as `TENANT_ACKNOWLEDGED`. Unknown or ambiguous senders
+are skipped. Review this retention behavior before enabling callbacks.
+An inbound message supplies neither a formal offer acceptance nor a proof
+upload. WhatsApp proof submission remains unimplemented.

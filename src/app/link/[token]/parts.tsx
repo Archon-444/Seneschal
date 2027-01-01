@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
+import { Logo } from "@/components/Logo";
+import { formatAed } from "@/lib/money";
 import { COPY, localesFor, type LinkLang, type Locale, type Pair } from "@/lib/linkCopy";
+import type { LinkPayment } from "./paymentTerms";
 
 // Presentational pieces for the public link pages (Record look). No hooks, so
 // the client forms can use them too.
@@ -59,15 +62,21 @@ export function valueLocale(lang: LinkLang): Locale {
   return lang === "ar" ? "ar" : "en";
 }
 
-export function LinkShell({ lang, children }: { lang: LinkLang; children: ReactNode }) {
+export function LinkShell({ lang, children, decision = false }: { lang: LinkLang; children: ReactNode; decision?: boolean }) {
+  const width = decision ? "max-w-6xl lg:px-8" : "max-w-xl";
   const rtl = lang === "ar";
   return (
     <div lang={rtl ? "ar" : "en"} dir={rtl ? "rtl" : "ltr"} className={rtl ? AR : ""}>
-      <header className="mx-auto flex max-w-xl items-center justify-between px-4 pt-5 pb-3">
-        <span className="font-slab text-xl font-bold tracking-tight">{COPY.brand.en}</span>
+      <header className={`mx-auto flex flex-wrap items-center justify-between gap-y-2 px-4 pt-5 pb-3 ${width}`}>
+        {decision ? (
+          <span className="flex items-center gap-1 font-slab text-xl font-bold tracking-tight" dir="ltr" lang="en">
+            <Logo decorative className="size-6" />
+            {COPY.brand.en}
+          </span>
+        ) : <span className="font-slab text-xl font-bold tracking-tight">{COPY.brand.en}</span>}
         <LanguageSwitch lang={lang} />
       </header>
-      <main className="mx-auto max-w-xl px-4 pb-12">{children}</main>
+      <main className={`mx-auto px-4 pb-12 ${width}`}>{children}</main>
     </div>
   );
 }
@@ -79,14 +88,16 @@ function LanguageSwitch({ lang }: { lang: LinkLang }) {
     { value: "ar", label: <span lang="ar" className={AR}>عربي</span>, name: "العربية" },
   ];
   return (
-    <nav aria-label={`${COPY.language.en} · ${COPY.language.ar}`} className="flex overflow-hidden rounded-md border border-sheet-line bg-white text-sm" dir="ltr">
+    <nav aria-label={lang === "both" ? `${COPY.language.en} · ${COPY.language.ar}` : COPY.language[lang]}
+      className="flex rounded-md border border-sheet-line bg-white text-sm" dir="ltr">
       {options.map((o) => (
         <a
           key={o.value}
           href={o.value === "both" ? "?" : `?lang=${o.value}`}
           aria-label={o.name}
-          aria-current={lang === o.value ? "true" : undefined}
-          className={`flex min-h-11 items-center px-3 ${lang === o.value ? "bg-ink text-white" : "text-ink-soft hover:bg-desk"}`}
+          lang={o.value === "ar" ? "ar" : "en"}
+          aria-current={lang === o.value ? "page" : undefined}
+          className={`relative flex min-h-11 min-w-11 items-center justify-center px-2 first:rounded-s-md last:rounded-e-md focus-visible:z-10 sm:px-3 ${lang === o.value ? "bg-ink text-white" : "text-ink-soft hover:bg-desk"}`}
         >
           {o.label}
         </a>
@@ -134,11 +145,9 @@ export function ReceiptBox({ children }: { children: ReactNode }) {
 
 export function ReceiptRow({ label, lang, children }: { label: Pair; lang: LinkLang; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[7rem_1fr] gap-2">
-      <span className="text-ink-muted">
-        <Bi pair={label} lang={lang === "both" ? "en" : lang} />
-      </span>
-      <span>{children}</span>
+    <div className="grid gap-x-3 gap-y-0.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
+      <span className="text-ink-muted"><Bi pair={label} lang={lang} /></span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
     </div>
   );
 }
@@ -177,10 +186,52 @@ export function FieldLabel({ pair, lang, htmlFor }: { pair: Pair; lang: LinkLang
 }
 
 /** An error in the page's language(s). */
-export function LinkError({ pair, lang }: { pair: Pair; lang: LinkLang }) {
+export function LinkError({ pair, lang, id }: { pair: Pair; lang: LinkLang; id?: string }) {
   return (
-    <div role="alert" className="rounded-md bg-gap-tint px-3 py-2 text-sm text-gap">
+    <div id={id} role="alert" tabIndex={id ? -1 : undefined} className="scroll-mt-4 rounded-md bg-gap-tint px-3 py-2 text-sm text-gap">
       <Bi pair={pair} lang={lang} />
+    </div>
+  );
+}
+
+export function PaymentTerms({ payment, lang }: { payment: LinkPayment; lang: LinkLang }) {
+  if ("cheques" in payment) return <Bi pair={payment.cheques} lang={lang} />;
+  return (
+    <span className="whitespace-pre-wrap">
+      <bdi>{payment.schedule}</bdi>{payment.method && <> · <bdi>{payment.method}</bdi></>}
+    </span>
+  );
+}
+
+export type DecisionSummary = {
+  version: number;
+  unit: string;
+  annualRent: number;
+  payment: LinkPayment;
+  term: string;
+  startInferred?: boolean;
+};
+
+/** Repeat the selected version at the final action, including on small screens. */
+export function ConfirmTerms({ summary, lang }: { summary: DecisionSummary; lang: LinkLang }) {
+  return (
+    <div className="space-y-1 border-s-2 border-seal bg-desk/60 px-3 py-2 text-sm [overflow-wrap:anywhere]">
+      <p><bdi>{summary.unit}</bdi></p>
+      <p className="flex flex-wrap items-baseline justify-between gap-x-2 font-semibold">
+        <span>
+          <span className="sr-only"><Bi pair={COPY.proposedRent} lang={lang} /> </span>
+          <bdi className="figure text-lg">{formatAed(summary.annualRent, valueLocale(lang))}</bdi>
+        </span>
+        <span>
+          <span className="sr-only"><Bi pair={COPY.version} lang={lang} /> </span>
+          <bdi className="figure">v{summary.version}</bdi>
+        </span>
+      </p>
+      <p className="figure">{summary.term}</p>
+      {summary.startInferred && (
+        <p className="text-[13px] text-ink-soft"><Bi pair={COPY.newTermFromExpiry} lang={lang} /></p>
+      )}
+      <p><PaymentTerms payment={summary.payment} lang={lang} /></p>
     </div>
   );
 }

@@ -49,13 +49,14 @@ export const NAV: NavItem[] = [
 
 // "+ New" header actions. Creates are actions, not destinations — cap-filtered like NAV. Only
 // standalone creates belong here (/tenancies/new needs a property context, so it is excluded).
-export const CREATE_ACTIONS: NavItem[] = [
-  { href: "/onboarding/new", label: "Onboard tenancy", icon: "onboard", cap: "clients.write" },
-  { href: "/properties/new", label: "Property", icon: "properties", cap: "properties.write" },
+// A delegate can edit assigned units but cannot load the standalone client picker.
+export const CREATE_ACTIONS: (NavItem & { requires: Capability })[] = [
+  { href: "/onboarding/new", label: "Onboard tenancy", icon: "onboard", cap: "clients.write", requires: "tenancies.write" },
+  { href: "/properties/new", label: "Property", icon: "properties", cap: "properties.write", requires: "clients.read" },
 ];
 
 export function createsForRole(role: Role): NavItem[] {
-  return CREATE_ACTIONS.filter((item) => !item.cap || roleHas(role, item.cap));
+  return CREATE_ACTIONS.filter((item) => (!item.cap || roleHas(role, item.cap)) && roleHas(role, item.requires));
 }
 
 /** Operator nav filtered to the role's capabilities — a MANAGING_AGENT delegate sees

@@ -68,11 +68,31 @@ test("a scoped Desk preview survives reload and works inline on a phone", async 
   const subject = await panel.getByRole("heading").innerText();
   await page.reload();
   await expect(panel.getByRole("heading")).toHaveText(subject);
-  await page.setViewportSize({ width: 320, height: 810 });
-  await expect(panel).toBeHidden();
-  await expect(button.locator("../..").getByRole("heading")).toHaveText(subject);
+  const task = button.locator("..").getByRole("link");
+  const inline = page.getByRole("region", { name: `Preview for ${subject}` });
+  for (const width of [430, 390, 320]) {
+    await page.setViewportSize({ width, height: 810 });
+    await expect(panel).toBeHidden();
+    await expect(inline.getByRole("heading")).toHaveText(subject);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const link = (await task.boundingBox())!;
+    const toggle = (await button.boundingBox())!;
+    expect(link.height).toBeGreaterThanOrEqual(44);
+    expect(toggle.width).toBeGreaterThanOrEqual(44);
+    expect(toggle.height).toBeGreaterThanOrEqual(44);
+    expect(link.x + link.width).toBeLessThan(toggle.x);
+  }
+  await task.focus();
+  await page.keyboard.press("Tab");
+  await expect(button).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(inline.getByRole("link").first()).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(button).toBeFocused();
   await button.press("Enter");
   await expect(page).not.toHaveURL(/step=/);
+  await expect(button).toBeFocused();
+  await expect(inline).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await context.close();
 });

@@ -30,7 +30,7 @@ import { Lifeline } from "@/components/record/Lifeline";
 import { EvidenceRegister } from "@/components/record/EvidenceRegister";
 import { createMoveInAction, acknowledgeMoveInOperatorAction, addMoveInPhotoAction } from "../../actions";
 import { PaymentRow } from "./PaymentRow";
-import { RecordUploadForm } from "./RecordUploadForm";
+import { UploadForm } from "./UploadForm";
 
 const TABS = [
   { value: "tenancy", label: "Tenancy" },
@@ -60,12 +60,14 @@ export default async function PropertyDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; from?: string; q?: string; tenancyId?: string; uploaded?: string }>;
 }) {
   const { id } = await params;
   const query = await searchParams;
-  const tab: Tab = TABS.some((candidate) => candidate.value === query.tab) ? (query.tab as Tab) : "tenancy";
   const ctx = await requireCtx();
+  const canReadPayments = hasCapability(ctx, "payments.read");
+  const tabs = TABS.filter((candidate) => candidate.value !== "payments" || canReadPayments);
+  const tab: Tab = tabs.find((candidate) => candidate.value === query.tab)?.value ?? "tenancy";
   const canWriteTenancies = hasCapability(ctx, "tenancies.write");
   const canReadMoveIn = hasCapability(ctx, "movein.read");
   const canWriteMoveIn = hasCapability(ctx, "movein.write");
@@ -81,7 +83,12 @@ export default async function PropertyDetailPage({
   } catch {
     notFound();
   }
-  const tenancy = property!.tenancies.find((t) => !t.archivedAt);
+  // A payment can belong to a previous contract on this unit. Never silently
+  // show the latest schedule in place of a requested, unavailable tenancy.
+  const latest = property!.tenancies.find((t) => !t.archivedAt);
+  const requested = canReadPayments ? query.tenancyId : undefined;
+  const tenancy = requested ? property!.tenancies.find((t) => !t.archivedAt && t.id === requested) : latest;
+  if (requested && !tenancy) notFound();
   const [docs, evidence] = await Promise.all([
     listDocuments(ctx, { scopeType: "PROPERTY", scopeId: id }).then(async (propertyDocs) =>
       tenancy
@@ -113,6 +120,19 @@ export default async function PropertyDetailPage({
   const moveIn = tenancyFull ? moveIns.find((m) => m.tenancyId === tenancyFull.id) ?? null : null;
 
   const p = property!;
+  // Only allow known origins. A client return is derived from the scoped
+  // property itself, never a client ID or destination supplied in the URL.
+  const q = typeof query.q === "string" ? query.q.trim() : "";
+  const origin = query.from === "client" && p.clientPrincipalId && hasCapability(ctx, "clients.read")
+    ? { label: "Back to client", href: `/clients/${p.clientPrincipalId}`, params: "&from=client" }
+    : query.from === "problem" && canReadPayments
+    ? { label: "Back to late & bounced", href: "/payments?status=problem", params: "&from=problem" }
+    : query.from === "payments" && canReadPayments
+    ? { label: "Back to payments", href: "/payments", params: "&from=payments" }
+    : q
+    ? { label: "Back to property search", href: `/properties?q=${encodeURIComponent(q)}`, params: `&q=${encodeURIComponent(q)}` }
+    : { label: "Properties", href: "/properties", params: "" };
+  const selection = requested ? `&tenancyId=${encodeURIComponent(requested)}` : "";
   const title = [p.community, p.building, p.unitNo].filter(Boolean).join(" · ");
   const kind = `${p.propertyType ?? "property"}${p.bedrooms != null ? ` · ${p.bedrooms || "studio"}${p.bedrooms ? " BR" : ""}` : ""}`;
   const daysToEnd = tenancyFull ? daysBetween(todayInDubai(), tenancyFull.endDate) : null;
@@ -130,11 +150,19 @@ export default async function PropertyDetailPage({
   return (
     <RecordScope>
       <nav aria-label="Breadcrumb" className="mb-2 text-[13px] text-ink-muted [overflow-wrap:anywhere]">
-        <Link href="/properties" className="text-ink-soft underline underline-offset-2 hover:text-ink">
-          Properties
-        </Link>{" "}
+        <a href={origin.href} className="inline-flex min-h-11 items-center text-ink-soft underline underline-offset-2 hover:text-ink sm:min-h-0">
+          {origin.label}
+        </a>{" "}
         / {title}
       </nav>
+      {tenancy && tenancy.id !== latest?.id && (
+        <div className="mb-3">
+          <Callout tone="pending">
+            Viewing an earlier tenancy.{" "}
+            <a href={`/properties/${id}?tab=${tab}${origin.params}`} className="font-medium underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">View latest tenancy</a>
+          </Callout>
+        </div>
+      )}
 
       <header className="mb-5 flex flex-wrap [overflow-wrap:anywhere] items-end justify-between gap-x-8 gap-y-4">
         <div className="min-w-0">
@@ -193,16 +221,19 @@ export default async function PropertyDetailPage({
       <FolderTabs
         label="Property file views"
         current={tab}
-        tabs={TABS.map((candidate) => ({ ...candidate, href: `/properties/${id}?tab=${candidate.value}` }))}
+        tabs={tabs.map((candidate) => ({
+          ...candidate,
+          href: `/properties/${id}?tab=${candidate.value}${origin.params}${selection}`,
+        }))}
       >
         {tab === "tenancy" && (
-          <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
+          <div className="grid grid-cols-1 gap-x-10 gap-y-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
             <div className="min-w-0 space-y-8">
               {tenancyFull ? (
                 <>
                   <section>
                     <SheetHeading>Tenancy</SheetHeading>
-                    <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3">
+                    <dl className="grid grid-cols-1 gap-4 min-[380px]:grid-cols-2 sm:grid-cols-3 sm:gap-x-8">
                       <Fact label="Status">
                         <Chip tone={TENANCY_TONE[tenancyFull.status]}>{words(tenancyFull.status)}</Chip>
                       </Fact>
@@ -225,7 +256,7 @@ export default async function PropertyDetailPage({
                       </Fact>
                       <Fact label="Landlord">
                         {landlord ? (
-                          <Link href={`/contacts/${landlord.id}`} className="underline underline-offset-2">
+                          <Link href={`/contacts/${landlord.id}`} className="underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
                             {landlord.name}
                           </Link>
                         ) : (
@@ -234,7 +265,7 @@ export default async function PropertyDetailPage({
                       </Fact>
                       <Fact label="Tenant">
                         {tenant ? (
-                          <Link href={`/contacts/${tenant.id}`} className="underline underline-offset-2">
+                          <Link href={`/contacts/${tenant.id}`} className="underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
                             {tenant.name}
                           </Link>
                         ) : (
@@ -283,13 +314,13 @@ export default async function PropertyDetailPage({
                           {formatDubaiDateTime(event.occurredAt)}
                         </time>
                         <Link href={`/properties/${id}?tab=evidence#event-${event.id}`}
-                          className="mt-1 block text-[13.5px] font-medium underline-offset-2 hover:underline">
+                          className="mt-1 flex items-center text-[13.5px] font-medium underline-offset-2 hover:underline max-sm:min-h-11">
                           {event.title}
                         </Link>
                       </li>
                     ))}
                   </ol>
-                  <Link href={`/properties/${id}?tab=evidence`} className="font-medium underline underline-offset-2">
+                  <Link href={`/properties/${id}?tab=evidence`} className="font-medium underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
                     View evidence history
                   </Link>
                 </section>
@@ -297,7 +328,7 @@ export default async function PropertyDetailPage({
               {pos && renewalRisk?.latestIndex && tenancyFull && (
                 <section>
                   <SheetHeading level={3}>Market position</SheetHeading>
-                  <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
+                  <dl className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-x-6 gap-y-4">
                     <Fact label="Rent vs market">
                       <span className="figure">
                         {Math.abs(rentVsMarketPct)}% {rentVsMarketPct >= 0 ? "below" : "above"}
@@ -317,7 +348,7 @@ export default async function PropertyDetailPage({
                   <SheetNote className="mt-3">
                     Estimated from the captured index{renewalRisk.latestIndex.isBenchmark ? " (community benchmark)" : ""}, source
                     captured <span className="figure">{formatDubaiDate(todayInDubai(renewalRisk.latestIndex.capturedAt))}</span>.{" "}
-                    <Link href={`/renewals/${tenancyFull.id}?view=details`} className="text-ink underline underline-offset-2">
+                    <Link href={`/renewals/${tenancyFull.id}?view=details`} className="text-ink underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
                       Full report
                     </Link>
                   </SheetNote>
@@ -342,7 +373,7 @@ export default async function PropertyDetailPage({
                     </form>
                   ) : moveIn ? (
                     <div className="space-y-3 text-[13.5px]">
-                      <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
+                      <dl className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-x-6 gap-y-3">
                         <Fact label="Landlord">
                           {moveIn.landlordAckAt ? (
                             <>
@@ -394,7 +425,7 @@ export default async function PropertyDetailPage({
               {assetFacts.length > 0 && (
                 <section>
                   <SheetHeading level={3}>Property</SheetHeading>
-                  <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
+                  <dl className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-x-6 gap-y-3">
                     {assetFacts.map((fact) => (
                       <Fact key={fact.label} label={fact.label}>
                         <span className="figure">{fact.value}</span>
@@ -415,6 +446,9 @@ export default async function PropertyDetailPage({
               >
                 Payment schedule
               </SheetHeading>
+              {tenancyFull.paymentItems.length > 0 && (
+                <SheetNote className="mb-3 sm:hidden">Scroll across for cheque details and payment status.</SheetNote>
+              )}
               {tenancyFull.paymentItems.length === 0 ? (
                 <SheetNote>No instalments recorded for this tenancy.</SheetNote>
               ) : (
@@ -449,7 +483,11 @@ export default async function PropertyDetailPage({
             <section>
               <SheetHeading>Add a document</SheetHeading>
               {canWriteDocuments ? (
-                <RecordUploadForm scopeType={tenancy ? "TENANCY" : "PROPERTY"} scopeId={tenancy?.id ?? id} back={`/properties/${id}?tab=documents`} />
+                <UploadForm
+                  scopeType={tenancy ? "TENANCY" : "PROPERTY"} scopeId={tenancy?.id ?? id}
+                  back={`/properties/${id}?tab=documents${origin.params}${selection}`}
+                  uploadedId={docs.find((doc) => doc.id === query.uploaded)?.id}
+                />
               ) : (
                 <SheetNote>Documents can be uploaded by an authorized operator. You can review the files already on record below.</SheetNote>
               )}
@@ -463,7 +501,7 @@ export default async function PropertyDetailPage({
                   {docs.map((doc) => (
                     <tr key={doc.id}>
                       <RecordCell>
-                        <Link href={`/vault/${doc.id}`} className="text-ink underline underline-offset-2">
+                        <Link href={`/vault/${doc.id}`} className="text-ink underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
                           {doc.fileName}
                         </Link>
                       </RecordCell>
@@ -521,7 +559,7 @@ export default async function PropertyDetailPage({
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 [overflow-wrap:anywhere]">
       <dt className="text-[12px] text-ink-muted">{label}</dt>
       <dd className="mt-0.5 text-[14px] text-ink">{children}</dd>
     </div>

@@ -45,7 +45,8 @@ import {
   sendOfferToTenantAction,
   serveNoticeAction,
 } from "../../actions";
-import { RenewalForm } from "./RenewalForm";
+import { ResendProposalForm } from "./ResendProposalForm";
+import { RecordActionForm } from "@/components/record/RecordActionForm";
 import { RequestOwnerApprovalForm } from "./RequestOwnerApprovalForm";
 
 // The renewal case, in the Record look (CLAUDE.md, screen order step 2): the
@@ -104,11 +105,11 @@ export default async function RenewalWorkspacePage({
   return (
     <RecordScope>
       <nav aria-label="Breadcrumb" className="mb-2 text-[13px] text-ink-muted [overflow-wrap:anywhere]">
-        <Link href="/renewals" className="text-ink-soft underline underline-offset-2 hover:text-ink">
+        <Link href="/renewals" className="text-ink-soft underline underline-offset-2 hover:text-ink max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
           Renewals
         </Link>{" "}
         / {hasCapability(ctx, "properties.read") ? (
-          <Link href={`/properties/${property.id}`} className="text-ink-soft underline underline-offset-2 hover:text-ink">
+          <Link href={`/properties/${property.id}`} className="text-ink-soft underline underline-offset-2 hover:text-ink max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
             {unit} · Property file
           </Link>
         ) : unit}
@@ -252,7 +253,7 @@ function CaseView({
   canDecide: boolean;
 }) {
   return (
-    <div className="grid gap-x-10 gap-y-8 xl:grid-cols-[minmax(0,1fr)_24rem]">
+    <div className="grid grid-cols-1 gap-x-10 gap-y-8 xl:grid-cols-[minmax(0,1fr)_24rem]">
       <section id="active-task" tabIndex={-1} className="scroll-mt-24" aria-labelledby="active-task-title">
         <div className="mb-1 flex flex-wrap items-baseline justify-between gap-3">
           <h2 id="active-task-title" className="font-slab text-[22px] font-semibold leading-tight">
@@ -284,8 +285,8 @@ function CaseView({
                     {task.receipt.eventId && (
                       <>
                         {" · "}
-                        <Link href={`/renewals/${tenancyId}?view=evidence#event-${task.receipt.eventId}`} className="text-ink-soft underline underline-offset-2">
-                          receipt
+                        <Link href={`/renewals/${tenancyId}?view=evidence#event-${task.receipt.eventId}`} className="text-ink-soft underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
+                          receipt<span className="sr-only"> for {task.title}</span>
                         </Link>
                       </>
                     )}
@@ -326,10 +327,10 @@ function ActiveTask({
       );
     case "OPEN_CASE":
       return canWrite ? (
-        <RenewalForm save={openRenewalCaseAction}>
+        <RecordActionForm save={openRenewalCaseAction}>
           <input type="hidden" name="tenancyId" value={tenancyId} />
           <RecordSubmitButton pendingLabel="Saving…">Open renewal case</RecordSubmitButton>
-        </RenewalForm>
+        </RecordActionForm>
       ) : (
         <ReadOnlyNote>An authorized renewal operator opens the case. You can continue to review the source and dates.</ReadOnlyNote>
       );
@@ -366,7 +367,7 @@ function CaptureIndexForm({ tenancyId, currentRent }: { tenancyId: string; curre
         Current rent <Figure amount={currentRent} />/yr. An official DLD/RERA source requires a source reference; otherwise
         the figure remains a provisional concierge estimate.
       </SheetNote>
-      <RenewalForm save={captureIndexAction} className="grid gap-4 sm:grid-cols-2">
+      <RecordActionForm save={captureIndexAction} className="grid gap-4 sm:grid-cols-2">
         <input type="hidden" name="tenancyId" value={tenancyId} />
         <RecordField label="Index average market rent (AED/yr)">
           <input name="marketRentAvg" type="number" min="1" step="1" required className={recordInputClass} placeholder="e.g. 96000" />
@@ -390,7 +391,7 @@ function CaptureIndexForm({ tenancyId, currentRent }: { tenancyId: string; curre
         <div className="sm:col-span-2">
           <RecordSubmitButton pendingLabel="Saving…">Save index figure</RecordSubmitButton>
         </div>
-      </RenewalForm>
+      </RecordActionForm>
     </div>
   );
 }
@@ -425,7 +426,7 @@ function NoticeService({
               Service is recorded but remains awaiting proof. The case has not advanced to served.
             </Callout>
           )}
-          <RenewalForm save={pending ? confirmNoticeServiceAction : serveNoticeAction} className="space-y-4">
+          <RecordActionForm save={pending ? confirmNoticeServiceAction : serveNoticeAction} className="space-y-4">
             <input type="hidden" name="renewalCaseId" value={renewalCaseId} />
             <input type="hidden" name="tenancyId" value={tenancyId} />
             {pending && <input type="hidden" name="noticeId" value={notice!.id} />}
@@ -438,16 +439,16 @@ function NoticeService({
                 ))}
               </select>
             </RecordField>
-            <fieldset className="grid gap-4 rounded-md border border-dashed border-sheet-line px-4 pb-4 pt-2 sm:grid-cols-2">
+            <fieldset className="grid min-w-0 grid-cols-1 gap-4 rounded-md border border-dashed border-sheet-line px-4 pb-4 pt-2 sm:grid-cols-2">
               <legend className="px-1 text-[13px] font-medium text-ink">Proof of service — provide at least one</legend>
               <RecordField label="Delivery reference" hint="Courier tracking no., registered-post ref, or inbox reference.">
                 <input name="serviceRef" className={recordInputClass} placeholder="courier / inbox ref" />
               </RecordField>
               <RecordField label="Service document" hint="A delivery receipt, signed copy, or similar.">
-                <input type="file" name="file" className="text-[13px] text-ink-soft file:mr-3 file:h-8 file:rounded-md file:border file:border-sheet-line file:bg-white file:px-3 file:text-ink" />
+                <input type="file" name="file" className="w-full min-w-0 max-w-full text-[13px] text-ink-soft file:mr-3 file:h-11 sm:file:h-8 file:rounded-md file:border file:border-sheet-line file:bg-white file:px-3 file:text-ink" />
               </RecordField>
-              <label className="flex items-center gap-2 text-[13.5px] text-ink sm:col-span-2">
-                <input type="checkbox" name="attest" value="yes" className="h-4 w-4 accent-[var(--color-ink)]" /> I attest this notice was served as recorded
+              <label className="flex cursor-pointer items-center gap-2 text-[13.5px] text-ink max-sm:min-h-11 sm:col-span-2">
+                <input type="checkbox" name="attest" value="yes" className="h-4 w-4 shrink-0 accent-[var(--color-ink)]" /> I attest this notice was served as recorded
               </label>
               <RecordField label="Attested by (name)">
                 <input name="attestedBy" className={recordInputClass} />
@@ -461,7 +462,7 @@ function NoticeService({
                 {pending ? "Proof is required to move the notice to served." : "Without proof, service remains recorded but awaiting evidence."}
               </span>
             </div>
-          </RenewalForm>
+          </RecordActionForm>
         </>
       ) : (
         <ReadOnlyNote>Notice service and proof are recorded by a decision-authorized fiduciary or manager.</ReadOnlyNote>
@@ -522,7 +523,7 @@ function TermsView({
 
   const difference = latestOffer ? latestOffer.annualRent - Number(t.annualRent) : 0;
   return (
-    <div id="active-task" tabIndex={-1} className="scroll-mt-6 space-y-6">
+    <div id="active-task" tabIndex={-1} role="group" aria-label="Renewal terms" className="scroll-mt-6 space-y-6">
       <section aria-label="Renewal review">
         <SheetHeading meta={latestOffer && <Chip tone={latestOffer.status === "ACCEPTED" ? "onfile" : "neutral"}>
           {latestOffer.party === "TENANT" ? "Tenant" : "Landlord"} · v{latestOffer.version}
@@ -573,18 +574,18 @@ function TermsView({
           />
         )}
         {latestOffer && canAccept && latestOffer.status === "COUNTERED" && (
-          <RenewalForm save={acceptOfferAction}>
+          <RecordActionForm save={acceptOfferAction}>
             <input type="hidden" name="offerId" value={latestOffer.id} />
             <input type="hidden" name="tenancyId" value={tenancyId} />
             <RecordSubmitButton pendingLabel="Saving…" variant="secondary">Accept counter</RecordSubmitButton>
-          </RenewalForm>
+          </RecordActionForm>
         )}
         {latestOffer && canSend && latestOffer.party === "LANDLORD" && latestOffer.status === "SENT" && !latestOffer.sentToTenant && (
-          <RenewalForm save={sendOfferToTenantAction}>
+          <RecordActionForm save={sendOfferToTenantAction}>
             <input type="hidden" name="offerId" value={latestOffer.id} />
             <input type="hidden" name="tenancyId" value={tenancyId} />
             <RecordSubmitButton pendingLabel="Queuing…">Send to tenant</RecordSubmitButton>
-          </RenewalForm>
+          </RecordActionForm>
         )}
       </section>
 
@@ -592,7 +593,7 @@ function TermsView({
         <section className="border-t border-rule pt-6">
           <SheetHeading>{risk.nextAction.code === "REVIEW_COUNTER" ? "Respond to tenant counter" : "Prepare renewal terms"}</SheetHeading>
           <SheetNote className="mb-4">Saving creates a permanent version and replaces the previous open proposal.</SheetNote>
-          <RenewalForm save={proposeOfferAction} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <RecordActionForm save={proposeOfferAction} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <input type="hidden" name="renewalCaseId" value={risk.renewalCase.id} />
             <input type="hidden" name="tenancyId" value={tenancyId} />
             <RecordField label="Party">
@@ -613,14 +614,21 @@ function TermsView({
             <div className="sm:col-span-2 xl:col-span-4">
               <RecordSubmitButton pendingLabel="Saving…">Add terms version</RecordSubmitButton>
             </div>
-          </RenewalForm>
+          </RecordActionForm>
         </section>
       ) : !canWrite && risk.nextAction.code === "PREPARE_TERMS" ? (
         <ReadOnlyNote>Renewal terms are prepared by an authorized renewal operator. You can review every persisted version above.</ReadOnlyNote>
       ) : null}
 
-      {risk.nextAction.code === "REVIEW_DELIVERY" && (
-        <Callout tone="gap" title="Proposal email failed" role="status">{risk.nextAction.reason}</Callout>
+      {risk.nextAction.code === "REVIEW_DELIVERY" && latestOffer && (
+        <Callout tone="gap" title="Proposal email failed">
+          {blocked ? "Owner approval is required before resending these terms."
+            : !canWrite || !risk.deliveryReview ? "Ask an authorized renewal operator to review this email."
+            : risk.deliveryReview.ready ? (
+              <ResendProposalForm key={risk.deliveryReview.messageId} offerId={latestOffer.id} version={latestOffer.version}
+                messageId={risk.deliveryReview.messageId} email={risk.deliveryReview.email} />
+            ) : risk.deliveryReview.reason}
+        </Callout>
       )}
       {risk.nextAction.code === "AWAIT_TENANT" && (
         <Callout tone="pending" title="Awaiting tenant response" role="status">
@@ -677,6 +685,20 @@ function TermsView({
                         <>Recorded <span className="figure">{formatDubaiDateTime(offer.createdAt)}</span></>
                       )}
                     </div>
+                    {offer.emailAttempts.length > 1 && (
+                      <details className="mt-1 text-xs">
+                        <summary className="cursor-pointer py-2 max-sm:min-h-11 font-semibold underline underline-offset-2">
+                          Email attempts ({offer.emailAttempts.length})
+                        </summary>
+                        <ol className="space-y-1">
+                          {offer.emailAttempts.map((attempt, index) => (
+                            <li key={index}>
+                              <span className="figure">{formatDubaiDateTime(attempt.at)}</span> · {deliveryLabel[attempt.status]}
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    )}
                   </RecordCell>
                   <RecordCell className="text-[12.5px]">
                     {offer.permittedMaxSnapshot != null ? (
@@ -756,7 +778,7 @@ function CompleteRenewalForm({
           {!chequeCount && acceptedOffer.paymentMethod && <> · {acceptedOffer.paymentMethod}</>}
         </div>
       </div>
-      <RenewalForm save={mintRenewedTenancyAction} className="space-y-4">
+      <RecordActionForm save={mintRenewedTenancyAction} className="space-y-4">
         <input type="hidden" name="renewalCaseId" value={risk.renewalCase!.id} />
         <input type="hidden" name="tenancyId" value={tenancyId} />
         <input type="hidden" name="acceptedOfferId" value={acceptedOffer.id} />
@@ -771,7 +793,7 @@ function CompleteRenewalForm({
           </RecordField>
         </div>
         {chequeCount ? (
-          <label className="flex items-center gap-2 text-sm text-ink">
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-ink max-sm:min-h-11">
             <input name="chequeCount" type="checkbox" value={chequeCount} defaultChecked />
             Generate {chequeCount} {chequeCount === 1 ? "cheque" : "evenly spaced cheques"} for this term
           </label>
@@ -784,7 +806,7 @@ function CompleteRenewalForm({
             Creates the next tenancy from these accepted terms and records the renewal receipt.
           </span>
         </div>
-      </RenewalForm>
+      </RecordActionForm>
     </section>
   );
 }
@@ -805,7 +827,7 @@ function EvidenceView({
   canExportEvidence: boolean;
 }) {
   return (
-    <div id="active-task" tabIndex={-1} className="scroll-mt-6 space-y-6">
+    <div id="active-task" tabIndex={-1} role="group" aria-label="Renewal evidence" className="scroll-mt-6 space-y-6">
       {successor && (
         <Callout tone="onfile" title="Renewal complete">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1008,19 +1030,29 @@ function CeilingScale({
   const span = ceiling - current;
   const at = (value: number) => Math.min(100, Math.max(0, ((value - current) / span) * 100));
   return (
-    <div className="px-1 pb-1 pt-8">
-      <div className="relative h-2 rounded-[1px] bg-rule">
+    <div className="px-1 pb-1 pt-2">
+      {markers.length > 0 && (
+        <ul aria-label="Renewal offers" className="mb-4 flex flex-wrap gap-x-5 gap-y-2 text-[13px]">
+          {markers.map((marker, index) => (
+            <li key={index} className="flex flex-wrap items-center gap-x-2">
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden className={`size-2 rounded-full ${marker.party === "TENANT" ? "bg-pending" : "bg-ink"}`} />
+                {marker.party === "TENANT" ? "Tenant counter" : "Landlord offer"}
+              </span>
+              <Figure amount={marker.value} className="font-semibold" />
+            </li>
+          ))}
+        </ul>
+      )}
+      <div aria-hidden className="relative h-2 rounded-[1px] bg-rule">
         <div className="absolute -top-1.5 right-0 h-5 w-0.5 bg-ink" />
         {markers.map((marker, index) => (
           <div key={`${marker.value}-${index}`} className="absolute top-1/2" style={{ left: `${at(marker.value)}%` }}>
-            <span className={`figure absolute -top-7 -translate-x-1/2 whitespace-nowrap text-[11px] font-semibold ${marker.party === "TENANT" ? "text-pending" : "text-ink"}`}>
-              <Figure amount={marker.value} />
-            </span>
             <span className={`absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white ${marker.party === "TENANT" ? "bg-pending" : "bg-ink"}`} />
           </div>
         ))}
       </div>
-      <div className="mt-3 flex justify-between text-[11.5px] text-ink-muted">
+      <div className="mt-3 flex flex-wrap justify-between gap-x-4 gap-y-1 text-[12px] text-ink-muted">
         <span>
           current · <Figure amount={current} />
         </span>

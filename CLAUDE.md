@@ -3,48 +3,30 @@
 Dubai real-estate portfolio-oversight & tenancy-evidence platform.
 Next.js 15 (App Router, server components) · TypeScript · Prisma 6 · PostgreSQL · Tailwind v4 · deployed on Vercel.
 
-## Design language (the Record look — document-grade, not a marketing site, not a generic dashboard)
+## Arch and Record components
 
-Seneschal is the file clerk: each tenancy is a file, a renewal is a bundle of exhibits, a gap is an empty slot you
-can see. The whole product is moving to the **Record look** (design canvas "Seneschal UX Directions", decided Dec 2026).
-Use the **`frontend-design`** skill (`.claude/skills/frontend-design`) when building or reshaping UI, and
-check the result against the rules below before shipping.
+The authenticated workspace and portal use the Arch shell. The navy rail,
+brass accents, white sheets and cool grey page background come from
+`.arch-shell` in `src/app/globals.css`. Use [the Arch logo](public/README.md)
+and [workflow guide](docs/ux-rollout.md). Keep the public bilingual link
+pages on their own Record palette.
 
-- **The Record look** is the target for every screen: grey-green `desk` ground, white sheets, Zilla Slab titles,
-  Public Sans text, IBM Plex Mono figures, one violet `seal` colour. Tokens `desk`, `sheet-line`, `rule`,
-  `ink`/`ink-soft`/`ink-muted`, `seal`, `onfile`/`pending`/`gap` (+ `-tint`), `gate-open` live in `globals.css`; the
-  Record fonts (`src/lib/recordFonts.ts`) and radii are scoped to the `.record` wrapper. Operator screens build from
-  `src/components/record/` (`RecordScope`, `Sheet`, `SheetHeading`, `RecordButton`/`RecordLinkButton`, `RecordField` +
-  `recordInputClass`, `RecordTable`/`RecordCell`, `Chip`, `Callout`, `Cite`/`CiteNotes`, `Figure`, `Lifeline`,
-  `ExhibitStrip`, `EvidenceRegister`, `FolderTabs`); the bilingual link-page pieces stay in `src/app/link/[token]/parts.tsx`.
-  - `seal` marks issue stamps and citation marks only. `onfile` = recorded / on file, `pending` = started, not
-    finished, `gap` = missing / error.
-  - **Gates** (notice deadlines) get one colour each: open = `gate-open`, which nothing else uses; met = `onfile`;
-    missed = `gap`. The lifeline and exhibit bundle are pure builders (`src/server/services/lifeline.ts`,
-    `exhibits.ts`) fed by the renewal workspace — no query of their own, no schema.
-- **Screen order** — each step is its own PR; a screen moves whole, with its baselines, never piecemeal:
-  1. Secure-link pages (`src/app/link`): done, bilingual.
-  2. Tenancy and renewal pages: Horizon's tenancy lifeline on top, Record's exhibit bundle below. Done: the renewal
-     case (`/renewals/[tenancyId]`) and the property file with its tenancy view (`/properties/[id]`) have moved.
-  3. Home: Custody's Desk replaces the dashboard — what's mine, and who am I chasing. Done: `/dashboard` is the
-     Desk, built by `buildDesk` (`src/server/services/desk.ts`, pure, over the existing scoped services). The shell
-     move is its own follow-up PR.
-  4. Evidence: Record's numbered register, each entry pointing to the exhibit it proves.
-- **Both registers**: Public Sans for text, IBM Plex Mono for money and dates (`.figure`) — money and dates are
-  **always** mono. 1px borders, small radii, **no shadows** except floating layers (menus, dialogs, toasts). No
-  eyebrows, no letter-spaced uppercase labels, no pills. Page subtitles are facts (a count, a date range, a reference),
-  never taglines; legal or scope notes go in a footnote, not a card. Money text goes through `formatAed`
-  (`src/lib/money.ts`); dates through `formatDubaiDate` / `todayInDubai` (`src/server/calculators/dates.ts`; both
-  date formatters take an `"ar"` locale). Don't hand-roll a second money or date formatter.
-- **The shell** (sidebar, top bar) stays on the kit until its own PR (after the Desk) moves it; a moved screen wraps its content in
-  `RecordScope`, which lays the desk under the shell's main area.
-- **Operator kit — screens not yet moved.** Until its PR lands, an operator screen stays on the kit in
-  `src/components/ui.tsx` (`PageHeader`, `Panel`, `StatStrip`/`Stat`, `Segmented`, `Card`, `Badge`, `Table`/`Td`,
-  `Money`, `Field`, `inputClass`, `SearchForm`, `Footnote`…) and its palette: surfaces `ivory-50` / `ivory-100` /
-  `white` / `line`; ink `navy-900` / `navy-700` / `navy-500` / `muted`; semantic `verde` = good · `amber` =
-  in-progress/warn · `claret` = risk/danger; `gold` is the brand mark and the keyboard focus ring **only**. Status is a
-  small square chip (`Badge`), filters a `Segmented` control, figures a `StatStrip`, tables 34px single-line rows in
-  a `Panel`. Never mix the registers on one screen: no Record tokens on a kit screen, no kit pieces on a Record screen.
+Use the **`frontend-design`** skill (`.claude/skills/frontend-design`) when
+building or reshaping UI. Check the result against these rules before shipping.
+
+- **Shared components.** Build from `src/components/record/`. Use `RecordScope`
+  for page styling, `WorkspaceHeader` for the page title, the shared field,
+  button and table components for tasks, and the existing evidence register,
+  lifeline and exhibit strip for renewal records. Keep legacy kit components
+  on their existing surfaces. Update affected visual baselines with the change.
+- **Type and layout.** Use Zilla Slab headings, Public Sans body text, IBM
+  Plex Sans Arabic for Arabic and IBM Plex Mono (`.figure`) for amounts and
+  dates. Use thin borders, small radii and shadows only for floating layers.
+  Keep headings and supporting copy factual. Format amounts with `formatAed`
+  and dates with `formatDubaiDate`, using the appropriate locale.
+- **Meaning.** Reserve `seal` for stamps and citations. `onfile` means recorded,
+  `pending` means started and `gap` means missing or in error. Use `gate-open`
+  only for an open notice deadline. Include the status in text.
 - **Link pages are bilingual** (English + Arabic by default; `?lang=en|ar` narrows). Copy lives in `src/lib/linkCopy.ts` as `{en, ar}` pairs; renewal-figure wording goes through `renderTenantOfferPositionNote` (compliance gate). Consent writes record the language shown via `localizedNoticeVersion`, so keep the English notice text verbatim. The Arabic still needs a native speaker's review.
 
 ## Engineering non-negotiables (the parts that actually have to be right)
@@ -54,13 +36,13 @@ check the result against the rules below before shipping.
 - **Evidence & audit are insert-only**: write via `recordEvidence` / `recordAudit` only (corrections are new events via `supersedesId`). Never write `EvidenceEvent`/`AuditEvent` directly.
 - **Payments are record-keeping only** — Seneschal never holds funds. Say so in payment UI.
 - **Dates are date-only, reasoned in Asia/Dubai** (UTC+4, no DST): store UTC midnight via `toUtcDateOnly`; never `new Date()`-compare contract dates. Calculators carry `{rule, version, inputs}` so every derived row cites its math (`dates.ts`, `rent.ts`).
-- **Secure links**: raw token returned once; only the hash is stored; never log tokens. Public token routes live under `src/app/link/[token]`.
-- **Auth**: email + password for Users (scrypt hash; hashed `Session` cookie). Invite-accept and forgot-password set the hash. Tenants stay on SecureLink — they never get a password. Never log passwords or raw reset tokens.
+- **Secure links**: store the token hash on the link record. Treat pending outbox bodies as sensitive and keep bearer credentials out of logs. Public token routes live under `src/app/link/[token]`.
+- **Auth**: email + password for Users (scrypt hash; hashed `Session` cookie). Invitation acceptance requires sign-in. New users set their password through a separate setup email. Demo tenants use secure links. Existing tenant members can use the portal. Never log passwords or raw reset tokens.
 
 ## Dev workflow
 
 - Develop on the assigned feature branch → commit → **PR to `main`** → CI green → merge. Never push to `main` directly.
-- Local tests need Postgres: `service postgresql start`, then run with `DATABASE_URL=postgresql://seneschal:seneschal@localhost:5432/seneschal_test`. Gates: `pnpm lint && pnpm typecheck && pnpm test && pnpm build`.
+- Follow the [local test setup](README.md#tests). Use a dedicated loopback `seneschal_test` database. The suites truncate its contents. Run the scope audit and its self-test alongside lint, type checks, Vitest, build and Playwright.
 - Migrations: `pnpm exec prisma migrate dev --name <name>` (prod runs `migrate deploy` in `vercel-build`).
 
 ## A caution

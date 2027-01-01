@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { addMember, makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
+import { getTenancy } from "@/server/services/tenancies";
 import { listDeadlines } from "@/server/services/deadlines";
-import { listLandlordPortalUnits, listTenantPortalTenancies, paymentAttention } from "@/server/services/portalHome";
+import { listLandlordPortalUnits, listTenantPortalTenancies, paymentAttention, paymentSummary } from "@/server/services/portalHome";
 
 const date = (value: string) => new Date(value);
 const today = date("2026-12-16");
@@ -63,6 +64,32 @@ describe("portal home", () => {
     expect(paymentAttention([upcoming, bounced], today)).toEqual({ state: "bounced", item: bounced });
     expect(paymentAttention([upcoming, cleared], today)).toEqual({ state: "upcoming", item: upcoming });
     expect(paymentAttention([cleared], today)).toBeNull();
+  });
+
+  it("distinguishes missing, cancelled and processing schedules from cleared payments", () => {
+    const payment = { seq: 1, dueDate: today };
+    const cleared = { ...payment, status: "CLEARED" } as const;
+    const cancelled = { ...payment, status: "CANCELLED" } as const;
+    expect(paymentSummary([], today).state).toBe("missing");
+    expect(paymentSummary([cancelled], today).state).toBe("cancelled");
+    expect(paymentSummary([cancelled, cleared], today).state).toBe("cleared");
+    for (const status of ["DEPOSITED", "RECEIVED"] as const) {
+      const held = { ...payment, status };
+      const later = { seq: 2, status: "SCHEDULED", dueDate: date("2027-03-15") } as const;
+      expect(paymentSummary([cleared, held], today)).toEqual({ state: "processing", item: null, processing: [held] });
+      expect(paymentSummary([held, later], today)).toEqual({ state: "upcoming", item: later, processing: [held] });
+    }
+    expect(paymentSummary([{ ...payment, status: "SCHEDULED" }], today).state).toBe("upcoming");
+  });
+
+  it("stops serving records when the linked contact has been archived", async () => {
+    const record = await lease((await property("Archived contact")).id, "2026-01-01", "2026-12-31");
+    await prisma.contact.updateMany({ where: { id: { in: [ownerContactId, tenantContactId] } }, data: { archivedAt: new Date() } });
+    expect(await listLandlordPortalUnits(owner.ctx, today)).toEqual([]);
+    expect(await listTenantPortalTenancies(tenant.ctx)).toEqual([]);
+    for (const actor of [tenant, owner]) {
+      await expect(getTenancy(actor.ctx, record.id)).rejects.toMatchObject({ status: 404 });
+    }
   });
 
   it("classifies owned units from dates, prioritizing a current term over a later term", async () => {

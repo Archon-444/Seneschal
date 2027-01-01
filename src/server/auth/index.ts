@@ -13,7 +13,7 @@ import { recordAudit } from "../audit";
 
 // Email + password behind the same Session table the OTP door used.
 // Swapping to OIDC later mints the same hashed session cookie; authorization
-// stays membership + role. Tenants and one-shot sign-off stay on SecureLink.
+// stays membership + role. Secure links also support account-free tenant replies and owner sign-off.
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_LOGIN_FAILURES = 5;

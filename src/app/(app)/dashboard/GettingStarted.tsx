@@ -27,14 +27,14 @@ export function GettingStarted({
   const steps: Step[] = [
     {
       title: "Add your first client",
-      detail: "The owner (or owning entity) whose portfolio you oversee. Every property sits under a client.",
+      detail: "Enter the name of the person or company whose portfolio you manage.",
       done: hasClient,
-      href: "/clients",
+      href: "/clients#add-client",
       cta: "Add client",
     },
     {
       title: "Onboard your first tenancy",
-      detail: "Enter the property, parties and lease dates.",
+      detail: "Use the Ejari details to record the property, rent and dates. You can add a client here too.",
       done: hasTenancy,
       href: "/onboarding/new",
       cta: "Add tenancy",
@@ -43,7 +43,7 @@ export function GettingStarted({
       ? [
           {
             title: "Invite your team",
-            detail: "Colleagues get their own sign-in and seat. Access is capability-scoped, never a shared login.",
+            detail: "Give each colleague their own sign-in and choose what they can access.",
             done: hasTeam,
             href: "/members",
             cta: "Invite",
@@ -60,7 +60,7 @@ export function GettingStarted({
       <SheetHeading
         meta={
           <>
-            <span className="figure">{doneCount}</span> of <span className="figure">{steps.length}</span> on file
+            <span className="figure">{doneCount}</span> of <span className="figure">{steps.length}</span> complete
           </>
         }
       >
@@ -68,11 +68,11 @@ export function GettingStarted({
       </SheetHeading>
       <ol>
         {steps.map((step, i) => (
-          <li key={step.title} className="flex items-start gap-4 border-t border-rule py-3 first:border-t-0 first:pt-0">
-            <span aria-hidden className="figure w-5 shrink-0 pt-0.5 text-[13px] text-ink-muted">
+          <li key={step.title} className="grid grid-cols-[auto_1fr] items-start gap-x-3 gap-y-2 border-t border-rule py-3 first:border-t-0 first:pt-0 sm:grid-cols-[auto_1fr_auto]">
+            <span aria-hidden className="figure w-5 pt-0.5 text-[13px] text-ink-muted">
               {i + 1}
             </span>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0">
               <p className={`text-[14px] font-semibold ${step.done ? "text-ink-muted" : "text-ink"}`}>{step.title}</p>
               {step.done ? (
                 <div className="mt-1">
@@ -83,7 +83,7 @@ export function GettingStarted({
               )}
             </div>
             {!step.done && (
-              <div className="shrink-0">
+              <div className="col-start-2 sm:col-start-3">
                 <RecordLinkButton href={step.href} variant={i === firstPending ? "primary" : "secondary"}>
                   {step.cta}
                 </RecordLinkButton>

@@ -32,11 +32,11 @@ hardcoded `true` (not env: fail-closed, prod can't be misconfigured *on*).
 
 | Surface | Location | Mechanism |
 |---|---|---|
-| Portal pages | `app/(portal)/portal/passport/`, `.../listings/` segment layouts | `notFound()` at the segment |
-| Operator pages | `app/(app)/enquiries/layout.tsx`, `app/(app)/viewings/layout.tsx` | `notFound()` at the segment |
-| Edge (defense-in-depth) | `middleware.ts` | 404 on `/portal/passport/*`, `/portal/listings/*`, `/enquiries/*`, `/viewings/*` |
-| Public link branches | `app/link/[token]/page.tsx` | `PASSPORT_SHARE` / `LISTING_VIEW` short-circuit to the "no longer available" page **before** consume/data-fetch (held tokens stay dormant, `useCount` untouched) |
-| Server actions | `.../passport/actions.ts`, `.../listings/actions.ts`, `submitEnquiryAction` in `app/link/[token]/actions.ts`, and `setEnquiryStatusAction` / `createViewingAction` / `setViewingStatusAction` in `app/(app)/actions.ts` | `assertNotQuarantined()` / error return |
+| Portal pages | `src/app/(portal)/portal/passport/`, `.../listings/` segment layouts | `notFound()` at the segment |
+| Operator pages | `src/app/(app)/enquiries/layout.tsx`, `src/app/(app)/viewings/layout.tsx` | `notFound()` at the segment |
+| Edge (defense-in-depth) | `src/middleware.ts` | 404 on `/portal/passport/*`, `/portal/listings/*`, `/enquiries/*`, `/viewings/*` |
+| Public link branches | `src/app/link/[token]/page.tsx` | `PASSPORT_SHARE` / `LISTING_VIEW` short-circuit to the "no longer available" page **before** consume/data-fetch (held tokens stay dormant, `useCount` untouched) |
+| Server actions | `.../passport/actions.ts`, `.../listings/actions.ts`, `submitEnquiryAction` in `src/app/link/[token]/actions.ts`, and `setEnquiryStatusAction` / `createViewingAction` / `setViewingStatusAction` in `src/app/(app)/actions.ts` | `assertNotQuarantined()` / error return |
 | Nav | `src/components/shell/nav.ts` | marketplace entries (`/enquiries`, `/viewings`) **removed** from `NAV`; persona `passport`/`listings` entries omitted when quarantined |
 
 ## What is NOT changed
@@ -46,7 +46,7 @@ hardcoded `true` (not env: fail-closed, prod can't be misconfigured *on*).
   passport model — it is part of the in-scope scoping machinery).
 - The service-level integration tests (`tenantPassport`, `passportShare`,
   `passportDocuments`, `listings`, `listingShare`, `listingPermit`) keep
-  running and passing — they call the services directly, not the gated
+  running. They call the services directly, outside the gated
   handlers, so they guard the dormant code for a safe revival. They are **not**
   skipped.
 - **H4 (atomic secure-link consume) is deferred on these paths** — a branch that

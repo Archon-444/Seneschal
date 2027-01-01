@@ -1,130 +1,148 @@
+import type { ReactNode } from "react";
 import { notFound } from "next/navigation";
 import { requireCtx } from "@/server/auth/request";
+import { hasCapability } from "@/server/authz";
 import { buildClientReport, listReports } from "@/server/services/reports";
-import { formatDubaiDate } from "@/server/calculators/dates";
-import { Badge, LinkButton, Money, Table, Td } from "@/components/ui";
-
-// Screen 16 — printable monthly client report (T10.1). Print → PDF.
+import { formatDubaiDate, formatDubaiDateTime } from "@/server/calculators/dates";
+import { formatAed } from "@/lib/money";
+import { Logo } from "@/components/Logo";
+import { Chip, type ChipTone, RecordFootnote, RecordLinkButton, RecordScope, SheetHeading } from "@/components/record/kit";
+import styles from "./report.module.css";
 
 export default async function ReportViewPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const ctx = await requireCtx();
   const reports = await listReports(ctx);
   const report = reports.find((r) => r.id === id);
-  if (!report || !report.clientPrincipalId) notFound();
-
+  if (!report?.clientPrincipalId || !hasCapability(ctx, "reports.generate")) notFound();
   const data = await buildClientReport(ctx, report.clientPrincipalId);
 
   return (
-    <div className="mx-auto max-w-4xl bg-white p-10 print:p-0">
-      <div className="mb-8 flex items-start justify-between border-b-2 border-navy-900 pb-6">
-        <div>
-          <div className="font-semibold text-3xl text-navy-900">Seneschal</div>
-          <div className="mt-1 text-sm text-navy-500">Monthly portfolio report</div>
+    <RecordScope>
+      <div className="mx-auto max-w-5xl [overflow-wrap:anywhere]">
+        <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
+          <RecordLinkButton href="/reports" variant="quiet" className="mr-auto min-h-11 underline">All reports</RecordLinkButton>
+          <span className="text-ink-soft max-sm:order-last">Use your browser’s print dialog to save a PDF.</span>
+          <RecordLinkButton href={`/api/v1/clients/${data.client.id}/export.csv`}>Download CSV</RecordLinkButton>
         </div>
-        <div className="text-right">
-          <div className="text-base font-semibold text-navy-900">{data.client.displayName}</div>
-          <div className="figure text-sm text-navy-500">Generated {data.generatedAt}</div>
-        </div>
+
+        <article className="rounded-md border border-sheet-line bg-white p-4 sm:p-8 print:border-none print:p-0">
+          <header className="mb-7 border-b-2 border-ink pb-5">
+            <div className="mb-4 flex items-center gap-2 font-slab text-xl font-semibold">
+              <Logo decorative className="size-7" /> Seneschal
+            </div>
+            <h1 className="font-slab text-[28px] font-semibold leading-tight">{data.client.displayName}</h1>
+            <p className="mt-1 text-sm">Monthly portfolio report · Current records as of <span className="figure">{data.generatedAt}</span></p>
+            <p className="mt-1 text-ink-soft">First generated <span className="figure">{formatDubaiDateTime(report.createdAt)}</span> Dubai</p>
+          </header>
+
+          <ReportSection
+            title="Properties & tenancies"
+            headings={["Property", "Tenancy", "Annual rent", "Ejari"]}
+            rows={data.properties.flatMap((property) => {
+              const unit = [property.community, property.building, property.unitNo].filter(Boolean).join(" · ");
+              if (!property.tenancies.length) return [[unit, "No tenancy on file", "—", "—"]];
+              return property.tenancies.map((tenancy) => [
+                unit,
+                <span className="figure" key="term">{formatDubaiDate(tenancy.startDate)} – {formatDubaiDate(tenancy.endDate)}</span>,
+                <span className="figure" key="rent">{formatAed(String(tenancy.annualRent))}</span>,
+                tenancy.ejariNo ? <span className="figure" key="ejari">{tenancy.ejariNo}</span> : <span className="text-gap" key="missing">Missing</span>,
+              ]);
+            })}
+          />
+          <ReportSection
+            title="Upcoming deadlines"
+            headings={["Due", "Kind", "Property"]}
+            rows={data.deadlines.map((item) => [
+              <span className="figure" key="due">{formatDubaiDate(item.dueAt)}</span>, displayLabel(item.kind), item.property,
+            ])}
+          />
+          <ReportSection
+            title="Cheque register"
+            headings={["Due", "Property", "Cheque", "Amount", "Status"]}
+            rows={data.payments.map((item) => [
+              <span className="figure" key="due">{formatDubaiDate(item.dueDate)}</span>,
+              item.property,
+              <span className="figure" key="reference">{item.chequeNo ?? item.seq}</span>,
+              <span className="figure" key="amount">{formatAed(item.amount)}</span>,
+              <Status key="status" value={item.status} />,
+            ])}
+          />
+          <ReportSection
+            title="Open proof requests"
+            headings={["Title", "Due", "Status"]}
+            rows={data.proofRequests.map((item) => [
+              item.title,
+              <span className="figure" key="due">{item.dueAt ? formatDubaiDate(item.dueAt) : "—"}</span>,
+              <Status key="status" value={item.status} />,
+            ])}
+          />
+          <ReportSection
+            title="Risk flags"
+            headings={["Raised", "Code", "Severity"]}
+            rows={data.riskFlags.map((item) => [
+              <span className="figure" key="raised">{formatDubaiDate(item.raisedAt)}</span>,
+              displayLabel(item.code),
+              <Status key="severity" value={item.severity} />,
+            ])}
+          />
+          <section>
+            <SheetHeading className="print:break-after-avoid">Missing documents</SheetHeading>
+            {data.missingDocuments.length === 0 ? (
+              <p className="text-sm text-onfile">Nothing missing.</p>
+            ) : (
+              <ul className="list-disc pl-5 text-sm">
+                {data.missingDocuments.map((item, i) => <li key={i}>{item}</li>)}
+              </ul>
+            )}
+          </section>
+          <RecordFootnote>
+            This report uses supplied records. Review rule-based calculations before acting.
+            Seneschal holds no funds and provides no legal advice.
+          </RecordFootnote>
+        </article>
       </div>
-      <div className="mb-6 flex gap-2 print:hidden">
-        <LinkButton href={`/api/v1/clients/${data.client.id}/export.csv`}>Download CSV</LinkButton>
-        <span className="self-center text-xs text-navy-300">Use your browser&apos;s print dialog for PDF.</span>
-      </div>
-
-      <Section title="Properties & tenancies">
-        <Table headers={["Property", "Tenancy", "Rent", "Ejari"]}>
-          {data.properties.map((p) => {
-            const t = p.tenancies[0];
-            return (
-              <tr key={p.id}>
-                <Td>{p.community}{p.building ? ` · ${p.building}` : ""}{p.unitNo ? ` · ${p.unitNo}` : ""}</Td>
-                <Td className="figure text-xs">
-                  {t ? `${formatDubaiDate(t.startDate)} → ${formatDubaiDate(t.endDate)}` : "vacant"}
-                </Td>
-                <Td>{t ? <Money amount={String(t.annualRent)} /> : "—"}</Td>
-                <Td className="figure text-xs">{t?.ejariNo ?? <span className="text-claret-500">missing</span>}</Td>
-              </tr>
-            );
-          })}
-        </Table>
-      </Section>
-
-      <Section title="Upcoming deadlines">
-        <Table headers={["Due", "Kind", "Property"]}>
-          {data.deadlines.map((d, i) => (
-            <tr key={i}>
-              <Td className="figure">{formatDubaiDate(d.dueAt)}</Td>
-              <Td><Badge value={d.kind} /></Td>
-              <Td>{d.property}</Td>
-            </tr>
-          ))}
-        </Table>
-      </Section>
-
-      <Section title="Cheque register">
-        <Table headers={["Due", "Property", "#", "Amount", "Status"]}>
-          {data.payments.map((p, i) => (
-            <tr key={i}>
-              <Td className="figure">{formatDubaiDate(p.dueDate)}</Td>
-              <Td>{p.property}</Td>
-              <Td className="figure">{p.chequeNo ?? p.seq}</Td>
-              <Td><Money amount={p.amount} /></Td>
-              <Td><Badge value={p.status} /></Td>
-            </tr>
-          ))}
-        </Table>
-      </Section>
-
-      <Section title="Open proof requests">
-        <Table headers={["Title", "Due", "Status"]}>
-          {data.proofRequests.map((r, i) => (
-            <tr key={i}>
-              <Td>{r.title}</Td>
-              <Td className="figure">{r.dueAt ? formatDubaiDate(r.dueAt) : "—"}</Td>
-              <Td><Badge value={r.status} /></Td>
-            </tr>
-          ))}
-        </Table>
-      </Section>
-
-      <Section title="Risk flags">
-        <Table headers={["Raised", "Code", "Severity"]}>
-          {data.riskFlags.map((f, i) => (
-            <tr key={i}>
-              <Td className="figure">{formatDubaiDate(f.raisedAt)}</Td>
-              <Td><Badge value={f.code} /></Td>
-              <Td><Badge value={f.severity} /></Td>
-            </tr>
-          ))}
-        </Table>
-      </Section>
-
-      <Section title="Missing documents">
-        {data.missingDocuments.length === 0 ? (
-          <p className="text-sm text-verde-700">Nothing missing.</p>
-        ) : (
-          <ul className="list-disc pl-5 text-sm text-navy-700">
-            {data.missingDocuments.map((m, i) => (
-              <li key={i}>{m}</li>
-            ))}
-          </ul>
-        )}
-      </Section>
-
-      <p className="mt-10 border-t border-ivory-300 pt-4 text-xs text-navy-300">
-        Record-keeping report based on supplied data. Rule-based calculations — review before action.
-        Seneschal holds no funds and provides no legal advice.
-      </p>
-    </div>
+    </RecordScope>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function displayLabel(value: string) {
+  return value.charAt(0) + value.slice(1).toLowerCase().replaceAll("_", " ");
+}
+
+const tones: Record<string, ChipTone> = {
+  CRITICAL: "gap", LATE: "gap", REJECTED: "gap", OVERDUE: "gap", BOUNCED: "gap",
+  WARN: "pending", REQUESTED: "pending", SENT: "pending", SUBMITTED: "pending", WAITING_PROOF: "pending",
+  RECEIVED: "onfile", DEPOSITED: "onfile", CLEARED: "onfile",
+};
+
+function Status({ value }: { value: string }) {
+  return <Chip tone={tones[value]}>{displayLabel(value)}</Chip>;
+}
+
+function ReportSection({ title, headings, rows }: { title: string; headings: string[]; rows: ReactNode[][] }) {
   return (
-    <section className="mb-8">
-      <h2 className="mb-3 text-base font-semibold text-navy-900">{title}</h2>
-      {children}
+    <section className="mb-7">
+      <SheetHeading className="print:break-after-avoid">{title}</SheetHeading>
+      {rows.length === 0 ? <p className="text-sm text-ink-soft">None recorded.</p> : (
+        <table aria-label={title} className={`${styles.report} w-full table-fixed text-left`}>
+          <thead className="text-xs text-ink-soft">
+            <tr>{headings.map((heading) => <th key={heading} scope="col" className="pb-2 font-medium">{heading}</th>)}</tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index} className="border-t border-rule align-top print:break-inside-avoid">
+                {row.map((value, i) => (
+                  <td key={headings[i]} className="py-2 pr-3 last:pr-0">
+                    <span aria-hidden className="hidden text-xs text-ink-soft">{headings[i]}</span>
+                    <div>{value}</div>
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </section>
   );
 }

@@ -1,11 +1,18 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addMember, makeWorkspace, prisma, resetDb, type TestActor } from "../helpers";
+import { documentDownloadHref } from "@/lib/documentDownload";
+import { requireCtx } from "@/server/auth/request";
+import { AuthzError } from "@/server/authz";
+import { verifyFileUrl } from "@/server/storage";
+import { GET as download } from "@/app/api/v1/documents/[id]/download/route";
 import * as clients from "@/server/services/clients";
 import * as contacts from "@/server/services/contacts";
 import * as properties from "@/server/services/properties";
 import * as tenancies from "@/server/services/tenancies";
 import * as payments from "@/server/services/payments";
 import * as documents from "@/server/services/documents";
+
+vi.mock("@/server/auth/request", () => ({ requireCtx: vi.fn() }));
 
 // 2B #18 — read-only cheque/deposit receipt vault. Receipts are PAYMENT_ITEM-scoped;
 // a tenant views only their own and each view records DEPOSIT_RECEIPT_VIEWED. A
@@ -63,5 +70,44 @@ describe("receipt vault", () => {
 
   it("the receipt-view path refuses a non-receipt (non-PAYMENT_ITEM) document", async () => {
     await expect(payments.viewPaymentReceipt(tenant.ctx, ownTenancyDocId)).rejects.toThrow(/receipt/i);
+  });
+});
+
+describe("download from a file list", () => {
+  function request(id: string, init?: RequestInit) {
+    const path = documentDownloadHref(id) + "?next=https://other.example";
+    return download(new Request(new URL(path, "https://seneschal.test"), init), { params: Promise.resolve({ id }) });
+  }
+
+  it("issues only on activation and keeps the destination local and uncached", async () => {
+    vi.mocked(requireCtx).mockResolvedValue(tenant.ctx);
+    expect((await request(ownTenancyDocId, { method: "HEAD" })).status).toBe(204);
+    expect((await request(ownTenancyDocId, { headers: { "sec-purpose": "prefetch" } })).status).toBe(204);
+    const response = await request(ownTenancyDocId);
+    expect(response.status).toBe(307);
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
+    const location = new URL(response.headers.get("Location")!, "https://seneschal.test");
+    expect(location.origin).toBe("https://seneschal.test");
+    expect(location.pathname).toBe(`/api/v1/files/${ownTenancyDocId}`);
+    const { searchParams } = location;
+    expect(verifyFileUrl(ownTenancyDocId, searchParams.get("expires")!, searchParams.get("sig")!, tenant.ctx)).toBe(true);
+    expect(await prisma.documentAccessLog.count({ where: {
+      documentId: ownTenancyDocId, actorUserId: tenant.userId, action: "VIEWED",
+    } })).toBe(1);
+  });
+
+  it("keeps the receipt-specific flow, contact scope and archive checks before VIEWED", async () => {
+    vi.mocked(requireCtx).mockRejectedValueOnce(new AuthzError("Not signed in", 401));
+    expect((await request(ownTenancyDocId)).status).toBe(401);
+    vi.mocked(requireCtx).mockResolvedValue(tenant.ctx);
+    expect((await request(receiptId)).status).toBe(404);
+    vi.mocked(requireCtx).mockResolvedValue(sibling.ctx);
+    expect((await request(ownTenancyDocId)).status).toBe(404);
+    await documents.archiveDocument(W.ctx, ownTenancyDocId);
+    vi.mocked(requireCtx).mockResolvedValue(tenant.ctx);
+    expect((await request(ownTenancyDocId)).status).toBe(404);
+    expect(await prisma.documentAccessLog.count({ where: {
+      documentId: { in: [receiptId, ownTenancyDocId] }, action: "VIEWED",
+    } })).toBe(0);
   });
 });
